@@ -1,13 +1,16 @@
 import uuid
+from typing import Literal
+from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Query
-from sqlalchemy import select, or_
+from sqlalchemy import select, or_, and_, func, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.db_session import get_db
 from app.models import Brand, Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User
 from app.auth import get_current_user, require_roles
 from app.schemas import (
-    ColorRead, MinimumStockUpdate, MovementRead, ProductCreate, ProductRead,
+    ColorRead, MinimumStockUpdate, MovementHistoryRead, ProductCreate, ProductRead,
+    ReconciliationRead, StockSummary,
     SizeRead, StockRead, VariantCreate, VariantInventoryRead, VariantRead,
 )
 
@@ -84,6 +87,9 @@ def _query_variants(
     low_stock_only: bool,
     limit: int,
     offset: int,
+    size_id: uuid.UUID | None = None,
+    color_id: uuid.UUID | None = None,
+    stock_status: str = "all",
 ):
     stmt = (
         select(ProductVariant, Product, Size, Color, InventoryBalance)
@@ -91,15 +97,28 @@ def _query_variants(
         .join(Size, Size.id == ProductVariant.size_id)
         .join(Color, Color.id == ProductVariant.color_id)
         .join(InventoryBalance, InventoryBalance.variant_id == ProductVariant.id)
-        .where(ProductVariant.is_active.is_(True), Product.is_active.is_(True))
+        .where(ProductVariant.is_active.is_(True), Product.is_active.is_(True), Size.is_active.is_(True), Color.is_active.is_(True))
     )
     if product_id:
         stmt = stmt.where(ProductVariant.product_id == product_id)
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(or_(ProductVariant.sku.ilike(term), Product.name.ilike(term), Product.model_reference.ilike(term), Size.name.ilike(term), Color.name.ilike(term)))
+    if size_id:
+        stmt = stmt.where(ProductVariant.size_id == size_id)
+    if color_id:
+        stmt = stmt.where(ProductVariant.color_id == color_id)
+    low = and_(InventoryBalance.minimum_quantity > 0, InventoryBalance.quantity <= InventoryBalance.minimum_quantity)
     if low_stock_only:
-        stmt = stmt.where(InventoryBalance.quantity <= InventoryBalance.minimum_quantity)
+        stmt = stmt.where(low)
+    if stock_status == "low":
+        stmt = stmt.where(low, InventoryBalance.quantity > 0)
+    elif stock_status == "out":
+        stmt = stmt.where(InventoryBalance.quantity == 0)
+    elif stock_status == "available":
+        stmt = stmt.where(InventoryBalance.quantity > 0, ~low)
+    elif stock_status == "alert":
+        stmt = stmt.where(or_(low, InventoryBalance.quantity == 0))
     rows = db.execute(stmt.order_by(Product.name, ProductVariant.sku).limit(limit).offset(offset)).all()
     return [
         VariantInventoryRead(
@@ -107,7 +126,7 @@ def _query_variants(
             size_id=s.id, size_name=s.name, color_id=c.id, color_name=c.name,
             sku=v.sku, barcode=v.barcode, is_active=v.is_active,
             quantity=b.quantity, minimum_quantity=b.minimum_quantity,
-            low_stock=b.quantity <= b.minimum_quantity,
+            low_stock=b.minimum_quantity > 0 and b.quantity <= b.minimum_quantity, out_of_stock=b.quantity == 0,
         )
         for v, p, s, c, b in rows
     ]
@@ -130,41 +149,133 @@ def get_stock(variant_id: uuid.UUID, db: Session = Depends(get_db), _user: User 
     balance = db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id == variant_id))
     if not balance:
         raise HTTPException(404, "Existencia no encontrada")
-    return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.quantity <= balance.minimum_quantity)
+    return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.minimum_quantity > 0 and balance.quantity <= balance.minimum_quantity, out_of_stock=balance.quantity == 0)
 
 @router.patch("/variants/{variant_id}/minimum-stock", response_model=StockRead)
 def update_minimum_stock(variant_id: uuid.UUID, payload: MinimumStockUpdate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
+    variant = db.scalar(select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update())
+    if not variant or not variant.is_active:
+        raise HTTPException(404, "Variante no disponible")
+    product = db.scalar(select(Product).where(Product.id == variant.product_id).with_for_update())
+    if not product or not product.is_active:
+        raise HTTPException(409, "Producto inactivo")
     balance = db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id == variant_id).with_for_update())
     if not balance:
         raise HTTPException(404, "Existencia no encontrada")
     balance.minimum_quantity = payload.minimum_quantity
     db.commit()
     db.refresh(balance)
-    return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.quantity <= balance.minimum_quantity)
+    return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.minimum_quantity > 0 and balance.quantity <= balance.minimum_quantity, out_of_stock=balance.quantity == 0)
 
 @router.get("/inventory/stock", response_model=list[VariantInventoryRead])
 def list_stock(
     low_stock_only: bool = False,
+    product_id: uuid.UUID | None = None,
+    size_id: uuid.UUID | None = None,
+    color_id: uuid.UUID | None = None,
+    stock_status: Literal["all", "available", "low", "out", "alert"] = "all",
     q: str | None = Query(default=None, max_length=100),
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
-    return _query_variants(db, q, None, low_stock_only, limit, offset)
+    return _query_variants(db, q, product_id, low_stock_only, limit, offset, size_id, color_id, stock_status)
 
-@router.get("/inventory/movements", response_model=list[MovementRead])
+@router.get("/inventory/movements", response_model=list[MovementHistoryRead])
 def list_movements(
     variant_id: uuid.UUID | None = None,
-    movement_type: str | None = Query(default=None, pattern="^(IN|OUT|ADJUSTMENT)$"),
+    product_id: uuid.UUID | None = None,
+    user_id: uuid.UUID | None = None,
+    q: str | None = Query(None, max_length=100),
+    user_q: str | None = Query(None, max_length=100),
+    movement_type: Literal["IN", "OUT", "ADJUSTMENT"] | None = None,
+    start_at: datetime | None = None,
+    end_at: datetime | None = None,
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
     db: Session = Depends(get_db),
     _user: User = Depends(get_current_user),
 ):
-    stmt = select(InventoryMovement)
+    if any(value is not None and value.tzinfo is None for value in (start_at, end_at)):
+        raise HTTPException(422, "Indica la zona horaria de las fechas")
+    if start_at and end_at and start_at >= end_at:
+        raise HTTPException(422, "El inicio debe ser anterior al fin")
+    stmt = (select(InventoryMovement, ProductVariant, Product, Size, Color, User)
+        .join(ProductVariant, ProductVariant.id == InventoryMovement.variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .join(Size, Size.id == ProductVariant.size_id)
+        .join(Color, Color.id == ProductVariant.color_id)
+        .join(User, User.id == InventoryMovement.user_id))
     if variant_id:
         stmt = stmt.where(InventoryMovement.variant_id == variant_id)
+    if product_id:
+        stmt = stmt.where(ProductVariant.product_id == product_id)
+    if user_id:
+        stmt = stmt.where(InventoryMovement.user_id == user_id)
     if movement_type:
         stmt = stmt.where(InventoryMovement.movement_type == movement_type)
-    return db.scalars(stmt.order_by(InventoryMovement.created_at.desc(), InventoryMovement.id.desc()).limit(limit).offset(offset)).all()
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(ProductVariant.sku.ilike(term), Product.name.ilike(term), Product.model_reference.ilike(term)))
+    if user_q and user_q.strip():
+        stmt = stmt.where(User.full_name.ilike(f"%{user_q.strip()}%"))
+    if start_at:
+        stmt = stmt.where(InventoryMovement.created_at >= start_at.astimezone(timezone.utc))
+    if end_at:
+        stmt = stmt.where(InventoryMovement.created_at < end_at.astimezone(timezone.utc))
+    rows = db.execute(stmt.order_by(InventoryMovement.created_at.desc(), InventoryMovement.id.desc()).limit(limit).offset(offset)).all()
+    return [MovementHistoryRead(
+        **{field: getattr(m, field) for field in MovementHistoryRead.model_fields if hasattr(m, field)},
+        sku=v.sku, product_id=p.id, product_name=p.name, model_reference=p.model_reference,
+        size_name=s.name, color_name=c.name, user_name=u.full_name)
+        for m, v, p, s, c, u in rows]
+
+
+@router.get("/inventory/summary", response_model=StockSummary)
+def stock_summary(db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+    b = InventoryBalance
+    stmt = (select(func.count(b.id), func.coalesce(func.sum(b.quantity), 0),
+        func.coalesce(func.sum(case((and_(b.quantity > 0, b.minimum_quantity > 0, b.quantity <= b.minimum_quantity), 1), else_=0)), 0),
+        func.coalesce(func.sum(case((b.quantity == 0, 1), else_=0)), 0))
+        .join(ProductVariant, ProductVariant.id == b.variant_id)
+        .join(Product, Product.id == ProductVariant.product_id)
+        .join(Size, Size.id == ProductVariant.size_id)
+        .join(Color, Color.id == ProductVariant.color_id)
+        .where(ProductVariant.is_active.is_(True), Product.is_active.is_(True), Size.is_active.is_(True), Color.is_active.is_(True)))
+    variants, units, low, out = db.execute(stmt).one()
+    movements = db.scalar(select(func.count(InventoryMovement.id)))
+    return StockSummary(variants=variants, units=units, low_stock=low, out_of_stock=out, movements=movements)
+
+
+@router.get("/inventory/reconciliation", response_model=list[ReconciliationRead])
+def reconciliation(
+    q: str | None = Query(None, max_length=100),
+    discrepancies_only: bool = False,
+    limit: int = Query(50, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    db: Session = Depends(get_db),
+    _user: User = Depends(require_roles("ADMIN", "MANAGER")),
+):
+    # Compare zero-origin ledger and current balance in one snapshot; never silently repair balances.
+    ledger = (select(InventoryMovement.variant_id.label("variant_id"),
+        func.sum(InventoryMovement.stock_after - InventoryMovement.stock_before).label("expected"),
+        func.count(InventoryMovement.id).label("movement_count"))
+        .group_by(InventoryMovement.variant_id).subquery())
+    expected = func.coalesce(ledger.c.expected, 0)
+    stmt = (select(ProductVariant, Product, Size, Color, InventoryBalance.quantity, expected, func.coalesce(ledger.c.movement_count, 0))
+        .join(Product, Product.id == ProductVariant.product_id)
+        .join(Size, Size.id == ProductVariant.size_id)
+        .join(Color, Color.id == ProductVariant.color_id)
+        .outerjoin(InventoryBalance, InventoryBalance.variant_id == ProductVariant.id)
+        .outerjoin(ledger, ledger.c.variant_id == ProductVariant.id))
+    if q and q.strip():
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(ProductVariant.sku.ilike(term), Product.name.ilike(term), Product.model_reference.ilike(term)))
+    if discrepancies_only:
+        stmt = stmt.where(or_(InventoryBalance.quantity.is_(None), InventoryBalance.quantity != expected))
+    rows = db.execute(stmt.order_by(Product.name, ProductVariant.sku).offset(offset).limit(limit)).all()
+    return [ReconciliationRead(variant_id=v.id, sku=v.sku, product_name=p.name, size_name=s.name, color_name=c.name,
+        quantity=quantity, ledger_quantity=expected_qty, difference=None if quantity is None else quantity-expected_qty,
+        movement_count=count, consistent=quantity is not None and quantity == expected_qty)
+        for v, p, s, c, quantity, expected_qty, count in rows]

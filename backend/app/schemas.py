@@ -49,7 +49,7 @@ class VariantCreate(BaseModel):
     color_id: uuid.UUID
     sku: str = Field(default_factory=lambda: "SKU-" + uuid.uuid4().hex.upper(), min_length=1, max_length=100)
     barcode: str | None = Field(default=None, max_length=64)
-    minimum_quantity: int = Field(default=0, ge=0)
+    minimum_quantity: int = Field(default=0, ge=0, le=2147483647, strict=True)
 
 class VariantRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -76,6 +76,7 @@ class VariantInventoryRead(BaseModel):
     quantity: int
     minimum_quantity: int
     low_stock: bool
+    out_of_stock: bool = False
 
 class SizeRead(BaseModel):
     model_config = ConfigDict(from_attributes=True)
@@ -96,23 +97,28 @@ class StockRead(BaseModel):
     quantity: int
     minimum_quantity: int
     low_stock: bool
+    out_of_stock: bool = False
 
 class MinimumStockUpdate(BaseModel):
-    minimum_quantity: int = Field(ge=0)
+    minimum_quantity: int = Field(ge=0, le=2147483647, strict=True)
 
 class MovementCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     variant_id: uuid.UUID
     movement_type: Literal["IN", "OUT", "ADJUSTMENT"]
-    quantity: int = Field(gt=0)
+    quantity: int = Field(gt=0, le=2147483647, strict=True)
     reason: str = Field(min_length=1, max_length=250)
     supplier_id: uuid.UUID | None = None
     adjustment_direction: Literal["INCREASE", "DECREASE"] | None = None
+    expected_stock: int | None = Field(default=None, ge=0, le=2147483647, strict=True)
     reference: str | None = Field(default=None, max_length=100)
 
     @model_validator(mode="after")
     def check_adjustment(self):
         if (self.movement_type == "ADJUSTMENT") != (self.adjustment_direction is not None):
             raise ValueError("Dirección requerida únicamente para ajustes")
+        if self.expected_stock is not None and self.movement_type != "ADJUSTMENT":
+            raise ValueError("Saldo esperado permitido únicamente para ajustes")
         return self
 
 class MovementRead(BaseModel):
@@ -129,3 +135,32 @@ class MovementRead(BaseModel):
     reason: str
     reference: str | None
     created_at: datetime
+
+
+class MovementHistoryRead(MovementRead):
+    sku: str
+    product_id: uuid.UUID
+    product_name: str
+    model_reference: str
+    size_name: str
+    color_name: str
+    user_name: str
+
+class ReconciliationRead(BaseModel):
+    variant_id: uuid.UUID
+    sku: str
+    product_name: str
+    size_name: str
+    color_name: str
+    quantity: int | None
+    ledger_quantity: int
+    difference: int | None
+    movement_count: int
+    consistent: bool
+
+class StockSummary(BaseModel):
+    variants: int
+    units: int
+    low_stock: int
+    out_of_stock: int
+    movements: int

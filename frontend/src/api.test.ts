@@ -89,3 +89,25 @@ describe('Phase 11 administration', () => {
     expect(JSON.parse(mock.mock.calls[0][1].body)).not.toHaveProperty('sku')
   })
 })
+
+describe('Phase 12 inventory API', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('transmits filter parameters and authorization for stock and history',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>new Response('[]',{status:200}))
+    vi.stubGlobal('fetch',mock)
+    await api.stock('token','stock_status=alert&limit=20&offset=20')
+    await api.history('token','movement_type=ADJUSTMENT&user_q=Ana')
+    expect(mock.mock.calls[0][0]).toContain('/inventory/stock?stock_status=alert&limit=20&offset=20')
+    expect(mock.mock.calls[1][0]).toContain('/inventory/movements?movement_type=ADJUSTMENT&user_q=Ana')
+    expect(new Headers(mock.mock.calls[1][1].headers).get('Authorization')).toBe('Bearer token')
+  })
+  it('sends count adjustments and retries with identical keys and payloads',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>new Response(JSON.stringify({id:'m',stock_after:3}),{status:201}))
+    vi.stubGlobal('fetch',mock)
+    const payload={variant_id:'v',movement_type:'ADJUSTMENT' as const,adjustment_direction:'DECREASE' as const,expected_stock:5,quantity:2,reason:'Conteo'}
+    await api.createMovement('token',payload,'same-key')
+    await api.createMovement('token',payload,'same-key')
+    expect(mock.mock.calls[0][1].body).toBe(mock.mock.calls[1][1].body)
+    expect(new Headers(mock.mock.calls[1][1].headers).get('Idempotency-Key')).toBe('same-key')
+  })
+})

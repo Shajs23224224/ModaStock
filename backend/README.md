@@ -44,7 +44,7 @@ OpenAPI: /docs.
 - Registro público: STAFF únicamente.
 - Lectura de catálogo, variantes, existencias e historial: cualquier usuario autenticado.
 - Crear productos y variantes, y configurar stock mínimo: ADMIN o MANAGER.
-- Registrar movimientos: STAFF, MANAGER o ADMIN; la identidad se toma del JWT.
+- Registrar entradas y salidas: STAFF, MANAGER o ADMIN; ajustes y conciliación: MANAGER o ADMIN. La identidad se toma del JWT.
 
 ## API de inventario
 - `GET /api/v1/sizes`, `GET /api/v1/colors`: catálogos activos.
@@ -56,7 +56,7 @@ OpenAPI: /docs.
 - `POST /api/v1/products/{id}/variants`: crea variante y saldo inicial en una transacción.
 - `POST /api/v1/inventory/movements`: registra entradas, salidas o ajustes.
 
-Cada movimiento debe incluir una cabecera `Idempotency-Key` única. Reutilizar la clave con datos distintos devuelve HTTP 409. Las salidas y ajustes de disminución que dejen saldo negativo se rechazan. Los movimientos se consultan como historial append-only.
+La API requiere que cada movimiento incluya una cabecera `Idempotency-Key` única. Reutilizar la clave con datos distintos devuelve HTTP 409. Las salidas y ajustes de disminución que dejen saldo negativo se rechazan. Un ajuste puede enviar `expected_stock` para comprobar el saldo consultado antes de confirmar. El mínimo 0 deshabilita alertas por umbral; los agotados se muestran independientemente. Consulta [fase 12](../docs/fase-12/01-inventario-trazabilidad.md) para filtros y conciliación. Los movimientos se consultan como historial append-only.
 
 ## Seguridad y límites
 Contraseñas: Argon2. Tokens: JWT HS256, duración configurable mediante `ACCESS_TOKEN_EXPIRE_MINUTES`. Antes de producción se requiere HTTPS, gestión y rotación de secretos, limitación de intentos de login y política de respaldo.
