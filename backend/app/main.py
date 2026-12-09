@@ -5,6 +5,9 @@ from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 
 from app.administration import router as admin_router
+from app.business import router as business_router
+from app.reports import router as reports_router
+from app.notifications import router as notification_router
 from app.auth import require_roles, router as auth_router
 from app.catalog import router as catalog_router
 from app.core_config import get_settings
@@ -51,6 +54,9 @@ def readiness(db: Session = Depends(get_db)):
 app.include_router(auth_router, prefix=settings.api_v1_prefix)
 app.include_router(catalog_router, prefix=settings.api_v1_prefix)
 app.include_router(admin_router, prefix=settings.api_v1_prefix)
+app.include_router(business_router, prefix=settings.api_v1_prefix)
+app.include_router(reports_router, prefix=settings.api_v1_prefix)
+app.include_router(notification_router, prefix=settings.api_v1_prefix)
 
 
 @app.post("/api/v1/inventory/movements", status_code=201, response_model=MovementRead, tags=["Inventario"])

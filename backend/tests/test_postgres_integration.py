@@ -162,3 +162,51 @@ def test_postgresql_concurrent_idempotent_count_and_stale_guard(postgres_engine)
             register_movement(session,initial,user_id,"stale-count")
         assert error.value.status_code==409
         assert len(session.scalars(select(InventoryMovement).where(InventoryMovement.variant_id==variant_id)).all())==1
+
+
+def test_postgresql_reports_and_notifications(postgres_engine):
+    from fastapi.testclient import TestClient
+    from app.db_session import get_db
+    from app.main import app
+    from app.security import create_access_token
+
+    factory=sessionmaker(bind=postgres_engine,expire_on_commit=False)
+    with factory() as db:
+        role=Role(name="ADMIN")
+        db.add(role)
+        db.flush()
+        user=User(role_id=role.id,email="report@example.com",password_hash="test-only",full_name="Report User")
+        product=Product(name="Report product",model_reference="PG-REPORT")
+        size,color=Size(name="PG-M"),Color(name="PG-Blue")
+        db.add_all([user,product,size,color])
+        db.flush()
+        variant=ProductVariant(product_id=product.id,size_id=size.id,color_id=color.id,sku="PG-REPORT-M")
+        db.add(variant)
+        db.flush()
+        db.add(InventoryBalance(variant_id=variant.id,quantity=0,minimum_quantity=2))
+        db.commit()
+        headers={"Authorization":f"Bearer {create_access_token(str(user.id),'ADMIN')}"}
+        vid=str(variant.id)
+
+    def override():
+        with factory() as db:
+            yield db
+    app.dependency_overrides[get_db]=override
+    try:
+        with TestClient(app) as client:
+            base="/api/v1"
+            r=client.get(base+"/notifications",headers=headers)
+            assert r.status_code==200,r.text
+            alert=r.json()["rows"][0]
+            assert client.post(base+"/notifications/"+vid+"/read",json={"version":alert["version"]},headers=headers).status_code==200
+            assert client.get(base+"/notifications",headers=headers).json()["unread"]==0
+            r=client.post(base+"/inventory/movements",json={"variant_id":vid,"movement_type":"IN","quantity":1,"reason":"Compra"},headers={**headers,"Idempotency-Key":"pg-report"})
+            assert r.status_code==201,r.text
+            assert client.get(base+"/notifications",headers=headers).json()["unread"]==1
+            r=client.get(base+"/reports/dashboard",headers=headers)
+            assert r.status_code==200,r.text
+            assert r.json()["units"]==1 and sum(d["entries"] for d in r.json()["trend"])==1
+            r=client.get(base+"/reports/movements",headers=headers)
+            assert r.status_code==200 and r.json()["metrics"]["net"]==1
+    finally:
+        app.dependency_overrides.pop(get_db,None)

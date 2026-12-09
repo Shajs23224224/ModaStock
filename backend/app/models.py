@@ -1,5 +1,5 @@
 import uuid
-from datetime import datetime
+from datetime import datetime, timezone
 from sqlalchemy import Boolean, CheckConstraint, DateTime, ForeignKey, Index, Integer, JSON, String, Text, UniqueConstraint, Uuid, func
 from sqlalchemy.orm import Mapped, mapped_column
 from app.db_base import Base
@@ -73,7 +73,7 @@ class InventoryBalance(Base):
     variant_id: Mapped[uuid.UUID]=mapped_column(Uuid,ForeignKey("product_variants.id",ondelete="RESTRICT"),unique=True)
     quantity: Mapped[int]=mapped_column(Integer,default=0)
     minimum_quantity: Mapped[int]=mapped_column(Integer,default=0)
-    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now(),onupdate=func.now())
+    updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),default=lambda: datetime.now(timezone.utc),server_default=func.now(),onupdate=lambda: datetime.now(timezone.utc))
     __table_args__=(CheckConstraint("quantity>=0",name="ck_balance_quantity_nonnegative"),CheckConstraint("minimum_quantity>=0",name="ck_balance_minimum_nonnegative"))
 class Supplier(Base):
     __tablename__="suppliers"
@@ -99,7 +99,7 @@ class InventoryMovement(Base):
     reference: Mapped[str|None]=mapped_column(String(100))
     idempotency_key: Mapped[str|None]=mapped_column(String(100))
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
-    __table_args__=(CheckConstraint("movement_type IN ('IN','OUT','ADJUSTMENT')",name="ck_movement_type"),CheckConstraint("(movement_type='ADJUSTMENT' AND adjustment_direction IN ('INCREASE','DECREASE')) OR (movement_type IN ('IN','OUT') AND adjustment_direction IS NULL)",name="ck_adjustment_direction"),CheckConstraint("quantity>0 AND stock_before>=0 AND stock_after>=0",name="ck_movement_quantities"),CheckConstraint("(movement_type='IN' AND stock_after=stock_before+quantity) OR (movement_type='OUT' AND stock_after=stock_before-quantity) OR (movement_type='ADJUSTMENT' AND ((adjustment_direction='INCREASE' AND stock_after=stock_before+quantity) OR (adjustment_direction='DECREASE' AND stock_after=stock_before-quantity)))",name="ck_movement_stock_math"),Index("ix_movements_created_at","created_at"),Index("ix_movements_variant_created","variant_id","created_at"),Index("ix_movements_user_created","user_id","created_at"),Index("uq_inventory_movements_idempotency","idempotency_key",unique=True,postgresql_where=idempotency_key.is_not(None)))
+    __table_args__=(CheckConstraint("movement_type IN ('IN','OUT','ADJUSTMENT')",name="ck_movement_type"),CheckConstraint("(movement_type='ADJUSTMENT' AND adjustment_direction IN ('INCREASE','DECREASE')) OR (movement_type IN ('IN','OUT') AND adjustment_direction IS NULL)",name="ck_adjustment_direction"),CheckConstraint("quantity>0 AND stock_before>=0 AND stock_after>=0",name="ck_movement_quantities"),CheckConstraint("(movement_type='IN' AND stock_after=stock_before+quantity) OR (movement_type='OUT' AND stock_after=stock_before-quantity) OR (movement_type='ADJUSTMENT' AND ((adjustment_direction='INCREASE' AND stock_after=stock_before+quantity) OR (adjustment_direction='DECREASE' AND stock_after=stock_before-quantity)))",name="ck_movement_stock_math"),Index("ix_movements_created_at","created_at"),Index("ix_movements_variant_created","variant_id","created_at"),Index("ix_movements_user_created","user_id","created_at"),Index("ix_movements_supplier_created","supplier_id","created_at"),Index("uq_inventory_movements_idempotency","idempotency_key",unique=True,postgresql_where=idempotency_key.is_not(None)))
 class AuditEvent(Base):
     __tablename__="audit_events"
     id: Mapped[uuid.UUID]=mapped_column(Uuid,primary_key=True,default=uuid.uuid4)
@@ -109,3 +109,13 @@ class AuditEvent(Base):
     entity_id: Mapped[uuid.UUID|None]=mapped_column(Uuid)
     details: Mapped[dict]=mapped_column(JSON,default=dict)
     created_at: Mapped[datetime]=mapped_column(DateTime(timezone=True),server_default=func.now())
+
+    __table_args__=(Index("ix_audit_events_created","created_at"),Index("ix_audit_events_actor_created","user_id","created_at"))
+
+class StockAlertRead(Base):
+    __tablename__="stock_alert_reads"
+    user_id: Mapped[uuid.UUID]=mapped_column(Uuid,ForeignKey("users.id",ondelete="CASCADE"),primary_key=True)
+    variant_id: Mapped[uuid.UUID]=mapped_column(Uuid,ForeignKey("product_variants.id",ondelete="CASCADE"),primary_key=True)
+    seen_quantity: Mapped[int]=mapped_column(Integer)
+    seen_minimum: Mapped[int]=mapped_column(Integer)
+    seen_balance_updated_at: Mapped[datetime]=mapped_column(DateTime(timezone=True))

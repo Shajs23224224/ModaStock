@@ -111,3 +111,28 @@ describe('Phase 12 inventory API', () => {
     expect(new Headers(mock.mock.calls[1][1].headers).get('Idempotency-Key')).toBe('same-key')
   })
 })
+
+describe('Phase 13 reports and business management',()=>{
+  afterEach(()=>vi.unstubAllGlobals())
+  it('uses report filters and retrieves an authenticated binary export',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>new Response('report',{status:200}))
+    vi.stubGlobal('fetch',mock)
+    const result=await api.reportFile('token','movements','supplier_id=s&movement_type=IN','pdf')
+    expect(await result.text()).toBe('report')
+    expect(mock.mock.calls[0][0]).toContain('/reports/movements?supplier_id=s&movement_type=IN&format=pdf')
+    expect(new Headers(mock.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer token')
+  })
+  it('preserves supplier association and alert version',async()=>{
+    const mock=vi.fn().mockImplementation(async()=>new Response('{}',{status:200}))
+    vi.stubGlobal('fetch',mock)
+    await api.createMovement('token',{variant_id:'v',movement_type:'IN',quantity:2,reason:'Compra',supplier_id:'s'},'key')
+    await api.markNotificationRead('token','v','version')
+    expect(JSON.parse(mock.mock.calls[0][1].body).supplier_id).toBe('s')
+    expect(mock.mock.calls[1][0]).toContain('/notifications/v/read')
+    expect(JSON.parse(mock.mock.calls[1][1].body)).toEqual({version:'version'})
+  })
+  it('reports export range limits rather than saving an error as a file',async()=>{
+    vi.stubGlobal('fetch',vi.fn().mockImplementation(async()=>new Response(JSON.stringify({detail:'Aplica filtros'}),{status:422})))
+    await expect(api.reportFile('token','stock','','pdf')).rejects.toMatchObject({status:422,message:'Aplica filtros'})
+  })
+})
