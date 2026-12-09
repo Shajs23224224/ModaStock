@@ -21,9 +21,9 @@ import {
 import { api, type User } from './api'
 
 import { CatalogAdmin, UserAdmin } from './CatalogAdmin'
+import { DashboardPanel } from './DashboardPanel'
 import { InventoryPanel } from './InventoryPanel'
 import {
-  DashboardPanel,
   ReportsPanel,
   SupplierPanel,
   AuditPanel,
@@ -472,6 +472,8 @@ function App() {
                 token={token}
                 onProducts={() => setPage('products')}
                 onReports={() => setPage('reports')}
+                onAlerts={() => setPage('alerts')}
+                onMovements={() => setPage('movements')}
               />
             </>
           )}

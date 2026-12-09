@@ -1,5 +1,5 @@
 import { useEffect,useState,useRef,type FormEvent,type ReactNode } from 'react'
-import { api, type User,type Dashboard,type ReportKind,type ReportResult,type StockReportRow,type MovementReportRow,type Supplier,type SupplierWrite,type CatalogOption,type AuditEvent,type NotificationPage } from './api'
+import { api, type User,type ReportKind,type ReportResult,type StockReportRow,type MovementReportRow,type Supplier,type SupplierWrite,type CatalogOption,type AuditEvent,type NotificationPage } from './api'
 import { dateBoundary } from './inventoryLogic'
 
 const PAGE=20
@@ -23,21 +23,6 @@ export function SupplierPicker({token,value,onChange,includeInactive=false,disab
   useEffect(()=>{let active=true;api.supplierOptions(token,q,includeInactive).then(rows=>{if(active){setItems(rows);setError('')}}).catch(e=>{if(active)setError(messageOf(e))});return()=>{active=false}},[token,q,includeInactive])
   const options=selected&&value===selected.id&&!items.some(i=>i.id===selected.id)?[selected,...items]:items
   return <div className="supplier-picker"><label>Buscar proveedor<input maxLength={100} value={q} disabled={disabled} onChange={e=>setQ(e.target.value)} placeholder="Nombre del proveedor"/></label><label>Proveedor<select value={value} disabled={disabled} onChange={e=>{setSelected(items.find(i=>i.id===e.target.value)||null);onChange(e.target.value)}}><option value="">Sin seleccionar</option>{options.map(i=><option key={i.id} value={i.id}>{i.name}</option>)}</select></label>{error&&<small className="muted">{error}</small>}</div>
-}
-
-export function DashboardPanel({token,onProducts,onReports}:{token:string;onProducts:()=>void;onReports:()=>void}){
-  const [data,setData]=useState<Dashboard|null>(null),[error,setError]=useState(''),[refresh,setRefresh]=useState(0)
-  useEffect(()=>{let active=true;setError('');api.dashboard(token).then(d=>{if(active)setData(d)}).catch(e=>{if(active){setData(null);setError(messageOf(e))}});return()=>{active=false}},[token,refresh])
-  if(!data)return <section className="panel admin-panel">{error?<p role="alert">{error}</p>:<p>Cargando indicadores…</p>}<button className="btn outline" onClick={()=>setRefresh(n=>n+1)}>Actualizar</button></section>
-  const peak=Math.max(1,...data.trend.map(d=>Math.max(d.entries,d.exits,d.adjustment_increase,d.adjustment_decrease)))
-  const categoryPeak=Math.max(1,...data.categories.map(c=>c.units))
-  return <div className="business-stack"><div className="stats-grid business-stats"><Metric label="Productos activos" value={data.products_active}/><Metric label="Referencias totales" value={data.products_total}/><Metric label="Variantes activas" value={data.variants}/><Metric label="Unidades disponibles" value={data.units}/><Metric label="Movimientos históricos" value={data.movements}/><Metric label="Stock bajo" value={data.low_stock}/><Metric label="Agotadas" value={data.out_of_stock}/></div>
-  <div className="business-chart-layout"><section className="panel admin-panel"><div className="admin-toolbar"><div><h3>Actividad de los últimos 30 días</h3><p className="muted">Unidades por día (UTC)</p></div><button className="btn outline" onClick={onReports}>Ver reportes</button><button className="btn outline" onClick={()=>setRefresh(n=>n+1)}>Actualizar</button></div>
-  <div className="business-legend"><span><i className="chart-in"/> Entradas</span><span><i className="chart-out"/> Salidas</span><span><i className="chart-plus"/> Ajustes +</span><span><i className="chart-minus"/> Ajustes −</span></div>
-  <div className="trend-scroll"><div className="trend-chart">{data.trend.map(d=><div key={d.day} className="trend-day" title={`${d.day}: entradas ${d.entries}, salidas ${d.exits}, ajustes + ${d.adjustment_increase}, ajustes - ${d.adjustment_decrease}`}><div className="trend-bars">{[d.entries,d.exits,d.adjustment_increase,d.adjustment_decrease].map((n,i)=><div key={i} className={['chart-in','chart-out','chart-plus','chart-minus'][i]} style={{height:`${n/peak*100}%`}}/>)}</div><small>{d.day.slice(8)}</small></div>)}</div></div>
-  <details><summary>Consultar datos exactos por día</summary><div className="table-wrap"><table><thead><tr><th>Fecha</th><th>Entradas</th><th>Salidas</th><th>Ajustes +</th><th>Ajustes −</th></tr></thead><tbody>{data.trend.map(d=><tr key={d.day}><td>{d.day}</td><td>{fmt(d.entries)}</td><td>{fmt(d.exits)}</td><td>{fmt(d.adjustment_increase)}</td><td>{fmt(d.adjustment_decrease)}</td></tr>)}</tbody></table></div></details></section>
-  <section className="panel admin-panel"><h3>Inventario por categoría</h3><p className="muted">Hasta las 10 categorías con más unidades</p>{data.categories.length?data.categories.map(c=><div key={c.name} className="category-stat"><div><span>{c.name}</span><strong>{fmt(c.units)}</strong></div><div className="category-track"><i style={{width:`${c.units/categoryPeak*100}%`}}/></div></div>):<p>Sin datos de inventario.</p>}</section></div>
-  <section className="panel admin-panel"><div className="admin-toolbar"><h3>Últimas referencias activas</h3><button className="btn outline" onClick={onProducts}>Ver catálogo</button></div><div className="table-wrap"><table><thead><tr><th>Producto</th><th>Referencia</th><th>Creación</th></tr></thead><tbody>{data.recent_products.map(p=><tr key={p.id}><td>{p.name}</td><td>{p.model_reference}</td><td>{localDate(p.created_at)}</td></tr>)}</tbody></table></div>{!data.recent_products.length&&<p>Sin productos.</p>}</section></div>
 }
 
 export function ReportsPanel({token,user}:{token:string;user:User}){
