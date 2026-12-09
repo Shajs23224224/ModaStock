@@ -25,9 +25,11 @@ class UserRead(BaseModel):
     is_active: bool
 
 class ProductCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     name: str = Field(min_length=1, max_length=150)
     model_reference: str = Field(min_length=1, max_length=80)
     category_id: uuid.UUID | None = None
+    brand_id: uuid.UUID | None = None
     description: str | None = None
 
 class ProductRead(BaseModel):
@@ -36,14 +38,16 @@ class ProductRead(BaseModel):
     name: str
     model_reference: str
     category_id: uuid.UUID | None
+    brand_id: uuid.UUID | None
     description: str | None
     is_active: bool
     created_at: datetime
 
 class VariantCreate(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
     size_id: uuid.UUID
     color_id: uuid.UUID
-    sku: str = Field(min_length=1, max_length=100)
+    sku: str = Field(default_factory=lambda: "SKU-" + uuid.uuid4().hex.upper(), min_length=1, max_length=100)
     barcode: str | None = Field(default=None, max_length=64)
     minimum_quantity: int = Field(default=0, ge=0)
 

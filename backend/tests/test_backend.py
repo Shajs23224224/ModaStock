@@ -300,3 +300,92 @@ def test_minimum_stock_update_requires_manager_and_rejects_negative(client, db, 
     updated = client.patch(endpoint, json={"minimum_quantity": 4}, headers=users["admin_headers"])
     assert updated.status_code == 200
     assert updated.json()["minimum_quantity"] == 4
+
+def test_phase11_catalog_master_crud_and_permissions(client, users):
+    admin, staff = users["admin_headers"], users["staff_headers"]
+    for kind, data in [
+        ("categories", {"name": "Ropa", "description": "Categoría"}),
+        ("brands", {"name": "Moda local"}),
+        ("sizes", {"name": "XL", "sort_order": 4}),
+        ("colors", {"name": "Verde", "hex_code": "#00ff00"}),
+    ]:
+        path = f"/api/v1/admin/masters/{kind}"
+        assert client.post(path, json=data, headers=staff).status_code == 403
+        created = client.post(path, json=data, headers=admin)
+        assert created.status_code == 201, created.text
+        identifier = created.json()["id"]
+        assert client.post(path, json=data, headers=admin).status_code == 409
+        updated = client.put(f"{path}/{identifier}", json={**data, "is_active": False}, headers=admin)
+        assert updated.status_code == 200 and not updated.json()["is_active"]
+        assert client.get(path, headers=admin).json()[0]["id"] == identifier
+
+
+def test_phase11_product_filters_and_logical_deactivation(client, users):
+    a, s = users["admin_headers"], users["staff_headers"]
+    brand = client.post("/api/v1/admin/masters/brands", json={"name": "Marca"}, headers=a).json()
+    category = client.post("/api/v1/admin/masters/categories", json={"name": "Categoría"}, headers=a).json()
+    payload = {"name": "Camisa lino", "model_reference": "LIN-1", "brand_id": brand["id"], "category_id": category["id"]}
+    created = client.post("/api/v1/products", json=payload, headers=a)
+    assert created.status_code == 201, created.text
+    identifier = created.json()["id"]
+    assert client.get("/api/v1/products", params={"q": "lino", "brand_id": brand["id"]}, headers=s).json()[0]["id"] == identifier
+    assert client.put(f"/api/v1/admin/products/{identifier}", json=payload, headers=s).status_code == 403
+    updated = client.put(f"/api/v1/admin/products/{identifier}", json={**payload, "name": "Camisa editada", "is_active": False}, headers=a)
+    assert updated.status_code == 200 and not updated.json()["is_active"]
+    assert client.get("/api/v1/products", headers=s).json() == []
+    assert client.get("/api/v1/admin/products?status=inactive", headers=a).json()[0]["name"] == "Camisa editada"
+
+
+def test_phase11_variant_generation_update_and_history(client, db, users):
+    a = users["admin_headers"]
+    size = client.post("/api/v1/admin/masters/sizes", json={"name": "M"}, headers=a).json()
+    color = client.post("/api/v1/admin/masters/colors", json={"name": "Azul"}, headers=a).json()
+    product = client.post("/api/v1/products", json={"name": "Camisa", "model_reference": "CAM-111"}, headers=a).json()
+    endpoint = f"/api/v1/products/{product['id']}/variants"
+    data = {"size_id": size["id"], "color_id": color["id"]}
+    created = client.post(endpoint, json=data, headers=a)
+    assert created.status_code == 201, created.text
+    v = created.json()
+    assert v["sku"].startswith("SKU-")
+    assert client.post(endpoint, json=data, headers=a).status_code == 409
+    path = f"/api/v1/admin/variants/{v['id']}"
+    assert client.put(path, json={**data,"sku":"CAM-M-AZ"}, headers=a).status_code == 200
+    movement = {"variant_id": v["id"], "movement_type":"IN","quantity":2,"reason":"Entrada"}
+    assert client.post("/api/v1/inventory/movements",json=movement,headers=a).status_code == 201
+    assert client.put(path,json={**data,"sku":"OTRO"},headers=a).status_code == 409
+    assert client.put(path,json={**data,"sku":"CAM-M-AZ","is_active":False},headers=a).status_code == 409
+    assert client.post("/api/v1/inventory/movements",json={**movement,"movement_type":"OUT"},headers=a).status_code == 201
+    assert client.put(path,json={**data,"sku":"CAM-M-AZ","is_active":False},headers=a).status_code == 200
+    assert client.get(f"/api/v1/admin/products/{product['id']}/variants",headers=a).json()[0]["is_active"] is False
+    assert len(client.get("/api/v1/inventory/movements",headers=a).json()) == 2
+
+
+def test_phase11_inactive_parent_blocks_movements_and_preserves_records(client, db, users):
+    a = users["admin_headers"]
+    variant, _ = create_variant(db, "archived")
+    product = db.get(Product, variant.product_id)
+    payload = {"name": product.name, "model_reference":product.model_reference,"is_active":False}
+    assert client.put(f"/api/v1/admin/products/{product.id}", json=payload, headers=a).status_code == 200
+    response = client.post("/api/v1/inventory/movements",json={"variant_id":str(variant.id),"movement_type":"IN","quantity":1,"reason":"Entrada"},headers=a)
+    assert response.status_code == 409
+
+
+def test_phase11_admin_user_management(client, db, users):
+    a, s = users["admin_headers"], users["staff_headers"]
+    db.add(Role(name="MANAGER"))
+    db.commit()
+    payload = {"email":"manager@example.com","full_name":"Gerente Prueba","role":"MANAGER","password":"password-manager-2026","is_active":True}
+    path = "/api/v1/admin/users"
+    assert client.get(path, headers=s).status_code == 403
+    assert client.post(path, json=payload, headers=s).status_code == 403
+    created = client.post(path, json=payload, headers=a)
+    assert created.status_code == 201, created.text
+    item = created.json()
+    assert item["role"] == "MANAGER" and "password_hash" not in item
+    assert verify_password(payload["password"], db.get(User, uuid.UUID(item["id"])).password_hash)
+    changed = {k:v for k,v in payload.items() if k!="password"}
+    updated = client.put(f"{path}/{item['id']}",json={**changed,"role":"STAFF","is_active":False},headers=a)
+    assert updated.status_code == 200 and not updated.json()["is_active"]
+    assert client.post("/api/v1/auth/login",json={"email":payload["email"],"password":payload["password"]}).status_code == 401
+    actor = users["admin"]
+    assert client.put(f"{path}/{actor.id}",json={"email":actor.email,"full_name":actor.full_name,"role":"STAFF","is_active":True},headers=a).status_code == 409
