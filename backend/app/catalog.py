@@ -5,7 +5,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy import select, or_, and_, func, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.db_session import get_db
+from app.demo_workspace import inventory_db
 from app.models import Brand, Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User, Supplier
 from app.auth import get_current_user, require_roles
 from app.audit import record_event
@@ -18,7 +18,7 @@ from app.schemas import (
 router = APIRouter(tags=["Catálogo e inventario"])
 
 @router.post("/products", response_model=ProductRead, status_code=201)
-def create_product(payload: ProductCreate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
+def create_product(payload: ProductCreate, db: Session = Depends(inventory_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
     for model, identifier in ((Category, payload.category_id), (Brand, payload.brand_id)):
         if identifier:
             item = db.get(model, identifier)
@@ -36,7 +36,7 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db), _user:
     return item
 
 @router.get("/products", response_model=list[ProductRead])
-def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), q: str | None = Query(None, max_length=100), category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), q: str | None = Query(None, max_length=100), category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     stmt = select(Product).where(Product.is_active.is_(True))
     if q:
         term = f"%{q.strip()}%"
@@ -48,14 +48,14 @@ def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, g
     return db.scalars(stmt.order_by(Product.name, Product.id).limit(limit).offset(offset)).all()
 
 @router.get("/products/{product_id}", response_model=ProductRead)
-def get_product(product_id: uuid.UUID, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def get_product(product_id: uuid.UUID, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     item = db.get(Product, product_id)
     if not item or not item.is_active:
         raise HTTPException(404, "Producto no encontrado")
     return item
 
 @router.post("/products/{product_id}/variants", response_model=VariantRead, status_code=201)
-def create_variant(product_id: uuid.UUID, payload: VariantCreate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
+def create_variant(product_id: uuid.UUID, payload: VariantCreate, db: Session = Depends(inventory_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
     product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
     size, color = db.get(Size, payload.size_id), db.get(Color, payload.color_id)
     if not product or not product.is_active:
@@ -76,11 +76,11 @@ def create_variant(product_id: uuid.UUID, payload: VariantCreate, db: Session = 
     return variant
 
 @router.get("/sizes", response_model=list[SizeRead])
-def list_sizes(db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def list_sizes(db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     return db.scalars(select(Size).where(Size.is_active.is_(True)).order_by(Size.sort_order, Size.name)).all()
 
 @router.get("/colors", response_model=list[ColorRead])
-def list_colors(db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def list_colors(db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     return db.scalars(select(Color).where(Color.is_active.is_(True)).order_by(Color.name)).all()
 
 def _query_variants(
@@ -142,20 +142,20 @@ def list_variants(
     low_stock_only: bool = False,
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(inventory_db),
     _user: User = Depends(get_current_user),
 ):
     return _query_variants(db, q, product_id, low_stock_only, limit, offset)
 
 @router.get("/variants/{variant_id}/stock", response_model=StockRead)
-def get_stock(variant_id: uuid.UUID, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def get_stock(variant_id: uuid.UUID, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     balance = db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id == variant_id))
     if not balance:
         raise HTTPException(404, "Existencia no encontrada")
     return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.minimum_quantity > 0 and balance.quantity <= balance.minimum_quantity, out_of_stock=balance.quantity == 0)
 
 @router.patch("/variants/{variant_id}/minimum-stock", response_model=StockRead)
-def update_minimum_stock(variant_id: uuid.UUID, payload: MinimumStockUpdate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
+def update_minimum_stock(variant_id: uuid.UUID, payload: MinimumStockUpdate, db: Session = Depends(inventory_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
     variant = db.scalar(select(ProductVariant).where(ProductVariant.id == variant_id).with_for_update())
     if not variant or not variant.is_active:
         raise HTTPException(404, "Variante no disponible")
@@ -184,7 +184,7 @@ def list_stock(
     q: str | None = Query(default=None, max_length=100),
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(inventory_db),
     _user: User = Depends(get_current_user),
 ):
     return _query_variants(db, q, product_id, low_stock_only, limit, offset, size_id, color_id, stock_status)
@@ -202,7 +202,7 @@ def list_movements(
     end_at: datetime | None = None,
     limit: int = Query(100, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(inventory_db),
     _user: User = Depends(get_current_user),
 ):
     if any(value is not None and value.tzinfo is None for value in (start_at, end_at)):
@@ -244,7 +244,7 @@ def list_movements(
 
 
 @router.get("/inventory/summary", response_model=StockSummary)
-def stock_summary(db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+def stock_summary(db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     b = InventoryBalance
     stmt = (select(func.count(b.id), func.coalesce(func.sum(b.quantity), 0),
         func.coalesce(func.sum(case((and_(b.quantity > 0, b.minimum_quantity > 0, b.quantity <= b.minimum_quantity), 1), else_=0)), 0),
@@ -265,7 +265,7 @@ def reconciliation(
     discrepancies_only: bool = False,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
-    db: Session = Depends(get_db),
+    db: Session = Depends(inventory_db),
     _user: User = Depends(require_roles("ADMIN", "MANAGER")),
 ):
     # Compare zero-origin ledger and current balance in one snapshot; never silently repair balances.

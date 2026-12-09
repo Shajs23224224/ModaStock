@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import select, or_, and_, func, case
 from sqlalchemy.orm import Session
 from app.auth import get_current_user
+from app.demo_workspace import inventory_db
 from app.db_session import get_db
 from app.models import Product, ProductVariant, Category, Size, Color, InventoryBalance, InventoryMovement, Supplier, User, Role
 
@@ -174,7 +175,8 @@ def export_pdf(rows, fields, kind):
 
 
 @router.get("/dashboard")
-def dashboard(db: Session = Depends(get_db), actor: User = Depends(get_current_user)):
+def dashboard(db: Session = Depends(inventory_db), actor: User = Depends(get_current_user)):
+    """Indicadores del inventario asignado a la cuenta. La demostración usa un inventario privado."""
     stock = active_stock().subquery()
     metrics = report_metrics(db,stock,"stock")
     total, active = db.execute(select(func.count(Product.id),sum_when(1,Product.is_active.is_(True)))).one()
@@ -212,14 +214,15 @@ def report(kind: Literal["stock","out-of-stock","movements"],
            supplier_id: uuid.UUID|None=None,user_q: str|None=Query(None,max_length=100),
            start_at: datetime|None=None,end_at: datetime|None=None,
            offset: int=Query(0,ge=0),limit: int=Query(20,ge=1,le=100),
-           db: Session=Depends(get_db),actor: User=Depends(get_current_user)):
+           identity_db: Session=Depends(get_db),
+           db: Session=Depends(inventory_db),actor: User=Depends(get_current_user)):
     base=make_report(kind,q,stock_status,size_id,color_id,movement_type,supplier_id,user_q,start_at,end_at)
     stmt=select(base).order_by(base.c.created_at.desc(),base.c.id.desc()) if kind=="movements" else select(base).order_by(base.c.product_name,base.c.sku)
     if format=="json":
         metrics=report_metrics(db,base,kind)
         rows=[dict(r) for r in db.execute(stmt.offset(offset).limit(limit)).mappings()]
         return {"metrics":metrics,"rows":rows}
-    if db.get(Role,actor.role_id).name not in ("ADMIN","MANAGER"):
+    if identity_db.get(Role,actor.role_id).name not in ("ADMIN","MANAGER"):
         raise HTTPException(403,"Solo ADMIN o MANAGER pueden exportar reportes")
     cap=5000 if format=="csv" else 1000
     rows=[dict(r) for r in db.execute(stmt.limit(cap+1)).mappings()]

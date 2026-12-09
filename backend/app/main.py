@@ -12,6 +12,7 @@ from app.auth import require_roles, router as auth_router
 from app.catalog import router as catalog_router
 from app.core_config import get_settings
 from app.db_session import get_db
+from app.demo_workspace import inventory_db
 from app.inventory import register_movement
 from app.models import User, Role
 from app.schemas import MovementCreate, MovementRead
@@ -69,11 +70,12 @@ app.include_router(notification_router, prefix=settings.api_v1_prefix)
 def create_inventory_movement(
     payload: MovementCreate,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    db: Session = Depends(get_db),
+    db: Session = Depends(inventory_db),
+    identity_db: Session = Depends(get_db),
     user: User = Depends(require_roles("STAFF", "MANAGER", "ADMIN")),
 ):
     if not idempotency_key or not idempotency_key.strip():
         raise HTTPException(422, "Idempotency-Key es obligatoria para confirmar movimientos")
-    if payload.movement_type == "ADJUSTMENT" and db.get(Role, user.role_id).name not in ("ADMIN", "MANAGER"):
+    if payload.movement_type == "ADJUSTMENT" and identity_db.get(Role, user.role_id).name not in ("ADMIN", "MANAGER"):
         raise HTTPException(403, "Solo ADMIN o MANAGER pueden realizar ajustes")
     return register_movement(db, payload, user.id, idempotency_key)

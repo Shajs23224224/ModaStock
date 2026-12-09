@@ -6,7 +6,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select, and_, or_, case, func
 from sqlalchemy.orm import Session
 from app.auth import get_current_user
-from app.db_session import get_db
+from app.demo_workspace import inventory_db
 from app.models import InventoryBalance, ProductVariant, Product, Size, Color, StockAlertRead, User
 from app.reports import active_stock, serialize_value
 
@@ -20,7 +20,7 @@ def version_for(variant_id, quantity, minimum, updated_at):
 
 @router.get("")
 def notifications(unread_only: bool=False, offset: int=Query(0,ge=0), limit: int=Query(20,ge=1,le=100),
-                  db: Session=Depends(get_db),actor: User=Depends(get_current_user)):
+                  db: Session=Depends(inventory_db),actor: User=Depends(get_current_user)):
     base=active_stock().subquery()
     ack=StockAlertRead
     matched=and_(ack.user_id==actor.id, ack.variant_id==base.c.variant_id)
@@ -37,7 +37,7 @@ def notifications(unread_only: bool=False, offset: int=Query(0,ge=0), limit: int
     return {"total":total,"unread":unread,"rows":[{**dict(r),"version":version_for(r["variant_id"],r["quantity"],r["minimum_quantity"],r["balance_updated_at"])} for r in rows]}
 
 @router.post("/{variant_id}/read")
-def acknowledge(variant_id:uuid.UUID,payload:Acknowledge,db:Session=Depends(get_db),actor:User=Depends(get_current_user)):
+def acknowledge(variant_id:uuid.UUID,payload:Acknowledge,db:Session=Depends(inventory_db),actor:User=Depends(get_current_user)):
     # Lock the target balance so a concurrent stock change cannot be marked as an older alert.
     balance=db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id==variant_id).with_for_update())
     variant=db.get(ProductVariant,variant_id)

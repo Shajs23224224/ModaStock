@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.auth import require_roles
 from app.audit import record_event
 from app.db_session import get_db
+from app.demo_workspace import inventory_db
 from app.models import Brand, Category, Color, Size, Product, ProductVariant, InventoryMovement, InventoryBalance, Role, User
 from app.schemas import ProductCreate, ProductRead, VariantRead, UserRead
 from app.security import hash_password
@@ -82,12 +83,12 @@ def master_values(kind, payload):
     return payload.model_dump(include={"name", "is_active"} | fields[kind])
 
 @router.get("/masters/{kind}", response_model=list[MasterRead])
-def list_masters(kind: MasterKind, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def list_masters(kind: MasterKind, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     model = MASTERS[kind]
     return db.scalars(select(model).order_by(model.name)).all()
 
 @router.post("/masters/{kind}", response_model=MasterRead, status_code=201)
-def create_master(kind: MasterKind, payload: MasterWrite, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def create_master(kind: MasterKind, payload: MasterWrite, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     item = MASTERS[kind](**master_values(kind, payload))
     db.add(item)
     record_event(db, user, "CREATE", kind, item, {"active": item.is_active})
@@ -96,7 +97,7 @@ def create_master(kind: MasterKind, payload: MasterWrite, db: Session = Depends(
     return item
 
 @router.put("/masters/{kind}/{identifier}", response_model=MasterRead)
-def update_master(kind: MasterKind, identifier: uuid.UUID, payload: MasterWrite, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def update_master(kind: MasterKind, identifier: uuid.UUID, payload: MasterWrite, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     item = required(db, MASTERS[kind], identifier)
     if not payload.is_active and kind in ("sizes", "colors"):
         col = ProductVariant.size_id if kind == "sizes" else ProductVariant.color_id
@@ -110,7 +111,7 @@ def update_master(kind: MasterKind, identifier: uuid.UUID, payload: MasterWrite,
     return item
 
 @router.get("/products", response_model=list[ProductRead])
-def products(q: str = Query("", max_length=100), status: Literal["all", "active", "inactive"] = "all", category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def products(q: str = Query("", max_length=100), status: Literal["all", "active", "inactive"] = "all", category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, offset: int = Query(0, ge=0), limit: int = Query(50, ge=1, le=100), db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     stmt = select(Product)
     if q.strip():
         term = f"%{q.strip()}%"
@@ -124,7 +125,7 @@ def products(q: str = Query("", max_length=100), status: Literal["all", "active"
     return db.scalars(stmt.order_by(Product.name, Product.id).offset(offset).limit(limit)).all()
 
 @router.put("/products/{identifier}", response_model=ProductRead)
-def update_product(identifier: uuid.UUID, payload: ProductWrite, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def update_product(identifier: uuid.UUID, payload: ProductWrite, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     item = db.scalar(select(Product).where(Product.id == identifier).with_for_update())
     if not item:
         raise HTTPException(404, "Producto no encontrado")
@@ -139,12 +140,12 @@ def update_product(identifier: uuid.UUID, payload: ProductWrite, db: Session = D
     return item
 
 @router.get("/products/{identifier}/variants", response_model=list[VariantRead])
-def variants(identifier: uuid.UUID, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def variants(identifier: uuid.UUID, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     required(db, Product, identifier)
     return db.scalars(select(ProductVariant).where(ProductVariant.product_id == identifier).order_by(ProductVariant.sku)).all()
 
 @router.put("/variants/{identifier}", response_model=VariantRead)
-def update_variant(identifier: uuid.UUID, payload: VariantWrite, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
+def update_variant(identifier: uuid.UUID, payload: VariantWrite, db: Session = Depends(inventory_db), user: User = Depends(catalog_role)):
     item = db.scalar(select(ProductVariant).where(ProductVariant.id == identifier).with_for_update())
     if not item:
         raise HTTPException(404, "Variante no encontrada")
