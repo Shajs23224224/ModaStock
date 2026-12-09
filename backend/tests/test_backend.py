@@ -495,3 +495,107 @@ def test_phase12_invalid_quantity_and_overflow_are_rejected(client,db,users):
     assert client.post(path,json={**data,"quantity":1.5},headers={**a,"Idempotency-Key":"decimal"}).status_code==422
     db.refresh(balance)
     assert balance.quantity==2147483647
+
+
+def test_phase13_reports_dashboard_filters_and_exports(client, db, users):
+    import csv
+    import io
+    from datetime import datetime, timezone, timedelta
+    a,s=users["admin_headers"],users["staff_headers"]
+    v,b=create_variant(db,"report")
+    empty,eb=create_variant(db,"empty")
+    db.get(Product,v.product_id).name="=Prenda"
+    b.minimum_quantity=5
+    db.add_all([Product(name=f"Extra {i}",model_reference=f"EXTRA-{i}") for i in range(105)])
+    db.commit()
+    path="/api/v1/inventory/movements"
+    for key,kind,amount in [("in","IN",8),("out","OUT",4)]:
+        r=client.post(path,json={"variant_id":str(v.id),"movement_type":kind,"quantity":amount,"reason":"Prueba"},headers={**a,"Idempotency-Key":key})
+        assert r.status_code==201,r.text
+    root="/api/v1/reports"
+    dash=client.get(root+"/dashboard",headers=s).json()
+    assert dash["products_total"]==107 and dash["variants"]==2 and dash["units"]==4
+    assert dash["low_stock"]==1 and dash["out_of_stock"]==1 and dash["movements"]==2
+    assert len(dash["trend"])==30 and sum(day["entries"] for day in dash["trend"])==8
+    stock=client.get(root+"/stock",params={"limit":1},headers=s).json()
+    assert stock["metrics"]=={"total":2,"units":4,"low_stock":1,"out_of_stock":1}
+    assert len(stock["rows"])==1
+    assert client.get(root+"/stock",params={"offset":4},headers=s).json()["rows"]==[]
+    assert client.get(root+"/out-of-stock",headers=s).json()["rows"][0]["variant_id"]==str(empty.id)
+    now=datetime.now(timezone.utc)
+    query={"start_at":(now-timedelta(days=1)).isoformat(),"end_at":(now+timedelta(days=1)).isoformat(),"movement_type":"OUT"}
+    r=client.get(root+"/movements",params=query,headers=s)
+    assert r.status_code==200,r.text
+    assert r.json()["metrics"]["net"]==-4 and r.json()["rows"][0]["variant_id"]==str(v.id)
+    assert client.get(root+"/movements",params={"start_at":"2026-01-01T00:00:00"},headers=a).status_code==422
+    assert client.get(root+"/stock",params={"format":"csv"},headers=s).status_code==403
+    csv_response=client.get(root+"/stock",params={"format":"csv","limit":1},headers=a)
+    assert csv_response.status_code==200
+    rows=list(csv.reader(io.StringIO(csv_response.content.decode("utf-8-sig"))))
+    assert len(rows)==3 and any(r[0]=="'=Prenda" for r in rows)
+    for kind in ("stock","movements","out-of-stock"):
+        pdf=client.get(root+"/"+kind,params={"format":"pdf"},headers=a)
+        assert pdf.status_code==200 and pdf.content.startswith(b"%PDF")
+    assert client.get(root+"/stock",params={"format":"pdf","q":"no match"},headers=a).content.startswith(b"%PDF")
+
+
+def test_phase13_supplier_history_and_audit(client,db,users):
+    a,s=users["admin_headers"],users["staff_headers"]
+    v,_=create_variant(db,"supplier")
+    root="/api/v1/suppliers"
+    payload={"name":"Proveedor Uno","email":"contact@example.com","contact_name":"Contacto","phone":"555-123","is_active":True}
+    assert client.post(root,json=payload,headers=s).status_code==403
+    made=client.post(root,json=payload,headers=a)
+    assert made.status_code==201,made.text
+    sid=made.json()["id"]
+    assert client.get(root,headers=s).status_code==403
+    assert client.get(root+"/options",headers=s).json()==[{"id":sid,"name":"Proveedor Uno"}]
+    path="/api/v1/inventory/movements"
+    movement={"variant_id":str(v.id),"movement_type":"IN","quantity":3,"reason":"Compra","supplier_id":sid}
+    first=client.post(path,json=movement,headers={**s,"Idempotency-Key":"supplier-in"})
+    assert first.status_code==201,first.text
+    assert client.post(path,json={**movement,"movement_type":"OUT"},headers={**s,"Idempotency-Key":"supplier-out"}).status_code==422
+    assert client.put(root+"/"+sid,json={**payload,"is_active":False},headers=a).status_code==200
+    assert client.get(root+"/options",headers=s).json()==[]
+    assert len(client.get(root+"/options",params={"include_inactive":True},headers=s).json())==1
+    retry=client.post(path,json=movement,headers={**s,"Idempotency-Key":"supplier-in"})
+    assert retry.status_code==201 and retry.json()["id"]==first.json()["id"]
+    assert client.post(path,json=movement,headers={**s,"Idempotency-Key":"supplier-in-new"}).status_code in (409,422)
+    hist=client.get(path,params={"supplier_id":sid},headers=s).json()
+    assert len(hist)==1 and hist[0]["supplier_name"]=="Proveedor Uno"
+    reports=client.get("/api/v1/reports/movements",params={"supplier_id":sid},headers=s).json()
+    assert reports["metrics"]["entries"]==3
+    audit="/api/v1/admin/audit-events"
+    assert client.get(audit,headers=s).status_code==403
+    page=client.get(audit,params={"q":"supplier","limit":1},headers=a).json()
+    assert page["total"]==2 and len(page["rows"])==1
+    assert page["rows"][0]["user_id"]==str(users["admin"].id)
+    assert "contact@example.com" not in str(page) and "555-123" not in str(page)
+
+
+def test_phase13_notification_read_state_is_per_user_and_versioned(client,db,users):
+    a,s=users["admin_headers"],users["staff_headers"]
+    v,b=create_variant(db,"alert")
+    root="/api/v1/notifications"
+    def page(headers):
+        return client.get(root,headers=headers).json()
+    old=page(a)["rows"][0]
+    assert page(a)["unread"]==1
+    ack=root+"/"+str(v.id)+"/read"
+    assert client.post(ack,json={"version":old["version"]},headers=a).status_code==200
+    assert page(a)["unread"]==0 and page(s)["unread"]==1
+    assert client.get(root,params={"unread_only":True},headers=a).json()["rows"]==[]
+    path="/api/v1/inventory/movements"
+    for kind in ("IN","OUT"):
+        response=client.post(path,json={"variant_id":str(v.id),"movement_type":kind,"quantity":1,"reason":"Cambio"},headers={**a,"Idempotency-Key":kind})
+        assert response.status_code==201,response.text
+        if kind=="IN":
+            assert page(a)["total"]==0
+    new=page(a)["rows"][0]
+    assert page(a)["unread"]==1 and new["version"]!=old["version"]
+    assert client.post(ack,json={"version":old["version"]},headers=a).status_code==409
+    assert client.post(ack,json={"version":new["version"]},headers=a).status_code==200
+    assert page(a)["unread"]==0
+    r=client.patch("/api/v1/variants/"+str(v.id)+"/minimum-stock",json={"minimum_quantity":2},headers=a)
+    assert r.status_code==200,r.text
+    assert page(a)["unread"]==1

@@ -1,8 +1,9 @@
+from datetime import datetime, timezone
 from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.models import InventoryBalance, InventoryMovement, ProductVariant, Product, Size, Color
+from app.models import InventoryBalance, InventoryMovement, ProductVariant, Product, Size, Color, Supplier
 from app.schemas import MovementCreate
 
 def _same_operation(existing: InventoryMovement, payload: MovementCreate, user_id) -> bool:
@@ -45,6 +46,12 @@ def register_movement(db: Session, payload: MovementCreate, user_id, idempotency
                     raise HTTPException(409, "Clave idempotente reutilizada con otra operación")
                 db.rollback()
                 return previous
+        if payload.supplier_id is not None:
+            if payload.movement_type != "IN":
+                raise HTTPException(422, "El proveedor solo puede asociarse a una entrada")
+            supplier = db.scalar(select(Supplier).where(Supplier.id == payload.supplier_id).with_for_update())
+            if not supplier or not supplier.is_active:
+                raise HTTPException(422, "Proveedor inexistente o inactivo")
         before = balance.quantity
         if payload.expected_stock is not None and before != payload.expected_stock:
             raise HTTPException(409, "El saldo cambió desde el conteo. Actualiza las existencias y confirma nuevamente.")
@@ -61,6 +68,7 @@ def register_movement(db: Session, payload: MovementCreate, user_id, idempotency
             reason=payload.reason.strip(), reference=payload.reference, idempotency_key=idempotency_key,
         )
         balance.quantity = after
+        balance.updated_at = datetime.now(timezone.utc)
         db.add(movement)
         db.commit()
         db.refresh(movement)

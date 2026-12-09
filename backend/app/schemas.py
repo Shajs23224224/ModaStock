@@ -145,6 +145,7 @@ class MovementHistoryRead(MovementRead):
     size_name: str
     color_name: str
     user_name: str
+    supplier_name: str | None = None
 
 class ReconciliationRead(BaseModel):
     variant_id: uuid.UUID

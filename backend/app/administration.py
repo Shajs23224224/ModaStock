@@ -7,6 +7,7 @@ from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.auth import require_roles
+from app.audit import record_event
 from app.db_session import get_db
 from app.models import Brand, Category, Color, Size, Product, ProductVariant, InventoryMovement, InventoryBalance, Role, User
 from app.schemas import ProductCreate, ProductRead, VariantRead, UserRead
@@ -89,6 +90,7 @@ def list_masters(kind: MasterKind, db: Session = Depends(get_db), user: User = D
 def create_master(kind: MasterKind, payload: MasterWrite, db: Session = Depends(get_db), user: User = Depends(catalog_role)):
     item = MASTERS[kind](**master_values(kind, payload))
     db.add(item)
+    record_event(db, user, "CREATE", kind, item, {"active": item.is_active})
     commit(db)
     db.refresh(item)
     return item
@@ -102,6 +104,7 @@ def update_master(kind: MasterKind, identifier: uuid.UUID, payload: MasterWrite,
             raise HTTPException(409, "Desactiva primero las variantes que utilizan este valor")
     for k, v in master_values(kind, payload).items():
         setattr(item, k, v)
+    record_event(db, user, "UPDATE", kind, item, {"active": item.is_active})
     commit(db)
     db.refresh(item)
     return item
@@ -130,6 +133,7 @@ def update_product(identifier: uuid.UUID, payload: ProductWrite, db: Session = D
         raise HTTPException(409, "El producto tiene existencias; regulariza su saldo antes de desactivarlo")
     for k, v in payload.model_dump().items():
         setattr(item, k, v)
+    record_event(db, user, "UPDATE", "product", item, {"active": item.is_active})
     commit(db)
     db.refresh(item)
     return item
@@ -156,6 +160,7 @@ def update_variant(identifier: uuid.UUID, payload: VariantWrite, db: Session = D
             raise HTTPException(409, "No se puede cambiar la identidad de una variante con historial o existencias")
     for k, v in payload.model_dump().items():
         setattr(item, k, v)
+    record_event(db, user, "UPDATE", "variant", item, {"active": item.is_active})
     commit(db)
     db.refresh(item)
     return item
@@ -185,6 +190,7 @@ def users(q: str = Query("", max_length=100), offset: int = Query(0, ge=0), limi
 def create_user(payload: UserCreate, db: Session = Depends(get_db), actor: User = Depends(admin_role)):
     item = User(email=str(payload.email).lower(), full_name=payload.full_name, role_id=role_id(db, payload.role), is_active=payload.is_active, password_hash=hash_password(payload.password))
     db.add(item)
+    record_event(db, actor, "CREATE", "user", item, {"active": item.is_active, "role": payload.role})
     commit(db)
     db.refresh(item)
     return user_read(db, item)
@@ -198,6 +204,7 @@ def update_user(identifier: uuid.UUID, payload: UserWrite, db: Session = Depends
     item.full_name = payload.full_name
     item.role_id = role_id(db, payload.role)
     item.is_active = payload.is_active
+    record_event(db, actor, "UPDATE", "user", item, {"active": item.is_active, "role": payload.role})
     commit(db)
     db.refresh(item)
     return user_read(db, item)

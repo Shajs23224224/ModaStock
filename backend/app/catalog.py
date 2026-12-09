@@ -6,8 +6,9 @@ from sqlalchemy import select, or_, and_, func, case
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.db_session import get_db
-from app.models import Brand, Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User
+from app.models import Brand, Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User, Supplier
 from app.auth import get_current_user, require_roles
+from app.audit import record_event
 from app.schemas import (
     ColorRead, MinimumStockUpdate, MovementHistoryRead, ProductCreate, ProductRead,
     ReconciliationRead, StockSummary,
@@ -26,6 +27,7 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db), _user:
     item = Product(**payload.model_dump())
     db.add(item)
     try:
+        record_event(db, _user, "CREATE", "product", item, {"active": True})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -65,6 +67,7 @@ def create_variant(product_id: uuid.UUID, payload: VariantCreate, db: Session = 
     try:
         db.flush()
         db.add(InventoryBalance(variant_id=variant.id, quantity=0, minimum_quantity=payload.minimum_quantity))
+        record_event(db, _user, "CREATE", "variant", variant, {"active": variant.is_active})
         db.commit()
     except IntegrityError:
         db.rollback()
@@ -162,7 +165,11 @@ def update_minimum_stock(variant_id: uuid.UUID, payload: MinimumStockUpdate, db:
     balance = db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id == variant_id).with_for_update())
     if not balance:
         raise HTTPException(404, "Existencia no encontrada")
+    previous = balance.minimum_quantity
     balance.minimum_quantity = payload.minimum_quantity
+    if previous != payload.minimum_quantity:
+        balance.updated_at = datetime.now(timezone.utc)
+    record_event(db, _user, "SET_MINIMUM", "variant", variant, {"before": previous, "after": payload.minimum_quantity})
     db.commit()
     db.refresh(balance)
     return StockRead(variant_id=variant_id, quantity=balance.quantity, minimum_quantity=balance.minimum_quantity, low_stock=balance.minimum_quantity > 0 and balance.quantity <= balance.minimum_quantity, out_of_stock=balance.quantity == 0)
@@ -187,6 +194,7 @@ def list_movements(
     variant_id: uuid.UUID | None = None,
     product_id: uuid.UUID | None = None,
     user_id: uuid.UUID | None = None,
+    supplier_id: uuid.UUID | None = None,
     q: str | None = Query(None, max_length=100),
     user_q: str | None = Query(None, max_length=100),
     movement_type: Literal["IN", "OUT", "ADJUSTMENT"] | None = None,
@@ -201,12 +209,13 @@ def list_movements(
         raise HTTPException(422, "Indica la zona horaria de las fechas")
     if start_at and end_at and start_at >= end_at:
         raise HTTPException(422, "El inicio debe ser anterior al fin")
-    stmt = (select(InventoryMovement, ProductVariant, Product, Size, Color, User)
+    stmt = (select(InventoryMovement, ProductVariant, Product, Size, Color, User, Supplier.name)
         .join(ProductVariant, ProductVariant.id == InventoryMovement.variant_id)
         .join(Product, Product.id == ProductVariant.product_id)
         .join(Size, Size.id == ProductVariant.size_id)
         .join(Color, Color.id == ProductVariant.color_id)
-        .join(User, User.id == InventoryMovement.user_id))
+        .join(User, User.id == InventoryMovement.user_id)
+        .outerjoin(Supplier, Supplier.id == InventoryMovement.supplier_id))
     if variant_id:
         stmt = stmt.where(InventoryMovement.variant_id == variant_id)
     if product_id:
@@ -215,6 +224,8 @@ def list_movements(
         stmt = stmt.where(InventoryMovement.user_id == user_id)
     if movement_type:
         stmt = stmt.where(InventoryMovement.movement_type == movement_type)
+    if supplier_id:
+        stmt = stmt.where(InventoryMovement.supplier_id == supplier_id)
     if q and q.strip():
         term = f"%{q.strip()}%"
         stmt = stmt.where(or_(ProductVariant.sku.ilike(term), Product.name.ilike(term), Product.model_reference.ilike(term)))
@@ -228,8 +239,8 @@ def list_movements(
     return [MovementHistoryRead(
         **{field: getattr(m, field) for field in MovementHistoryRead.model_fields if hasattr(m, field)},
         sku=v.sku, product_id=p.id, product_name=p.name, model_reference=p.model_reference,
-        size_name=s.name, color_name=c.name, user_name=u.full_name)
-        for m, v, p, s, c, u in rows]
+        size_name=s.name, color_name=c.name, user_name=u.full_name, supplier_name=supplier_name)
+        for m, v, p, s, c, u, supplier_name in rows]
 
 
 @router.get("/inventory/summary", response_model=StockSummary)

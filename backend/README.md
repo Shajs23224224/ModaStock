@@ -62,3 +62,6 @@ La API requiere que cada movimiento incluya una cabecera `Idempotency-Key` únic
 Contraseñas: Argon2. Tokens: JWT HS256, duración configurable mediante `ACCESS_TOKEN_EXPIRE_MINUTES`. Antes de producción se requiere HTTPS, gestión y rotación de secretos, limitación de intentos de login y política de respaldo.
 
 SQLite solo sirve para pruebas rápidas y no valida bloqueos ni concurrencia PostgreSQL. La serialización con SELECT FOR UPDATE debe validarse con PostgreSQL de pruebas. No se implementan refresh tokens ni revocación inmediata en este MVP.
+
+## Reportes y gestión avanzada
+Consulta [fase 13](../docs/fase-13/01-reportes-gestion-avanzada.md) para servicios, filtros, exportaciones, permisos, notificaciones y auditoría. La migración 20261209_0004 añade persistencia de alertas por usuario e índices de reportes. Las exportaciones requieren ADMIN o MANAGER; los eventos administrativos solo son consultables por ADMIN.
