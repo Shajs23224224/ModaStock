@@ -21,6 +21,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    outputs:
+      index_sha: ${{ steps.digest.outputs.sha }}
     defaults:
       run:
         working-directory: frontend
@@ -42,6 +44,10 @@ jobs:
           GITHUB_PAGES: "true"
           VITE_API_URL: https://modastock.onrender.com/api/v1
 
+      - name: Record the exact application entry point
+        id: digest
+        run: echo "sha=$(sha256sum dist/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -54,21 +60,37 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
+      - name: Use the Actions artifact as the Pages source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" = legacy ]; then
+            gh api --method PUT "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow
+          fi
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
 
   verify:
     name: Verify public publication and API version
-    needs: deploy
+    needs: [build, deploy]
     runs-on: ubuntu-latest
     steps:
       - name: Verify published frontend and compatible API (read only)
+        env:
+          INDEX_SHA: ${{ needs.build.outputs.index_sha }}
         shell: bash
         run: |
           set -euo pipefail
-          curl --fail --silent --show-error --retry 4 --max-time 25 https://shajs23224224.github.io/ModaStock/ -o /tmp/modastock-page.html
-          grep -qi "modastock" /tmp/modastock-page.html
+          for attempt in $(seq 1 18); do
+            if curl -fsSL --max-time 20 "https://shajs23224224.github.io/ModaStock/?deployment=$GITHUB_SHA" -o /tmp/modastock-page.html &&
+               echo "$INDEX_SHA  /tmp/modastock-page.html" | sha256sum --check --status; then
+              break
+            fi
+            sleep 10
+          done
+          echo "$INDEX_SHA  /tmp/modastock-page.html" | sha256sum --check
           for attempt in $(seq 1 12); do
             if curl --fail --silent --show-error --max-time 25 https://modastock.onrender.com/health/version -o /tmp/api-version.json &&
                python -c 'import json; assert json.load(open("/tmp/api-version.json"))["version"] == "0.15.0"' &&
