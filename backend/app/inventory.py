@@ -2,7 +2,7 @@ from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
-from app.models import InventoryBalance, InventoryMovement, ProductVariant
+from app.models import InventoryBalance, InventoryMovement, ProductVariant, Product, Size, Color
 from app.schemas import MovementCreate
 
 def _same_operation(existing: InventoryMovement, payload: MovementCreate, user_id) -> bool:
@@ -31,6 +31,9 @@ def register_movement(db: Session, payload: MovementCreate, user_id, idempotency
         variant = db.scalar(select(ProductVariant).where(ProductVariant.id == payload.variant_id).with_for_update())
         if not variant or not variant.is_active:
             raise HTTPException(404, "Variante inexistente o inactiva")
+        product = db.scalar(select(Product).where(Product.id == variant.product_id).with_for_update())
+        if not product or not product.is_active or not db.get(Size, variant.size_id).is_active or not db.get(Color, variant.color_id).is_active:
+            raise HTTPException(409, "Producto, talla o color inactivo")
         balance = db.scalar(select(InventoryBalance).where(InventoryBalance.variant_id == payload.variant_id).with_for_update())
         if not balance:
             raise HTTPException(409, "Saldo no inicializado")

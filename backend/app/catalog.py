@@ -4,7 +4,7 @@ from sqlalchemy import select, or_
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from app.db_session import get_db
-from app.models import Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User
+from app.models import Brand, Category, Color, InventoryBalance, InventoryMovement, Product, ProductVariant, Size, User
 from app.auth import get_current_user, require_roles
 from app.schemas import (
     ColorRead, MinimumStockUpdate, MovementRead, ProductCreate, ProductRead,
@@ -15,8 +15,11 @@ router = APIRouter(tags=["Catálogo e inventario"])
 
 @router.post("/products", response_model=ProductRead, status_code=201)
 def create_product(payload: ProductCreate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
-    if payload.category_id and not db.get(Category, payload.category_id):
-        raise HTTPException(404, "Categoría inexistente")
+    for model, identifier in ((Category, payload.category_id), (Brand, payload.brand_id)):
+        if identifier:
+            item = db.get(model, identifier)
+            if not item or not item.is_active:
+                raise HTTPException(422, "Categoría o marca inexistente/inactiva")
     item = Product(**payload.model_dump())
     db.add(item)
     try:
@@ -28,8 +31,16 @@ def create_product(payload: ProductCreate, db: Session = Depends(get_db), _user:
     return item
 
 @router.get("/products", response_model=list[ProductRead])
-def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
-    return db.scalars(select(Product).where(Product.is_active.is_(True)).order_by(Product.name).limit(limit).offset(offset)).all()
+def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), q: str | None = Query(None, max_length=100), category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
+    stmt = select(Product).where(Product.is_active.is_(True))
+    if q:
+        term = f"%{q.strip()}%"
+        stmt = stmt.where(or_(Product.name.ilike(term), Product.model_reference.ilike(term)))
+    if category_id:
+        stmt = stmt.where(Product.category_id == category_id)
+    if brand_id:
+        stmt = stmt.where(Product.brand_id == brand_id)
+    return db.scalars(stmt.order_by(Product.name, Product.id).limit(limit).offset(offset)).all()
 
 @router.get("/products/{product_id}", response_model=ProductRead)
 def get_product(product_id: uuid.UUID, db: Session = Depends(get_db), _user: User = Depends(get_current_user)):
@@ -40,7 +51,8 @@ def get_product(product_id: uuid.UUID, db: Session = Depends(get_db), _user: Use
 
 @router.post("/products/{product_id}/variants", response_model=VariantRead, status_code=201)
 def create_variant(product_id: uuid.UUID, payload: VariantCreate, db: Session = Depends(get_db), _user: User = Depends(require_roles("ADMIN", "MANAGER"))):
-    product, size, color = db.get(Product, product_id), db.get(Size, payload.size_id), db.get(Color, payload.color_id)
+    product = db.scalar(select(Product).where(Product.id == product_id).with_for_update())
+    size, color = db.get(Size, payload.size_id), db.get(Color, payload.color_id)
     if not product or not product.is_active:
         raise HTTPException(404, "Producto no encontrado")
     if not size or not size.is_active or not color or not color.is_active:

@@ -71,3 +71,21 @@ describe('ModaStock API client', () => {
     await expect(api.products('session-token')).rejects.toMatchObject({ status: 0 })
   })
 })
+
+describe('Phase 11 administration', () => {
+  afterEach(() => vi.unstubAllGlobals())
+  it('updates a product using the protected administration endpoint', async () => {
+    const mock = vi.fn().mockResolvedValue(new Response(JSON.stringify({id:'p1'}),{status:200}))
+    vi.stubGlobal('fetch',mock)
+    await api.saveProduct('token','p1',{name:'Prenda',model_reference:'P-1',is_active:false})
+    expect(mock.mock.calls[0][0]).toContain('/admin/products/p1')
+    expect(mock.mock.calls[0][1].method).toBe('PUT')
+    expect(new Headers(mock.mock.calls[0][1].headers).get('Authorization')).toBe('Bearer token')
+  })
+  it('omits the SKU when creating an automatically identified variant', async()=>{
+    const mock=vi.fn().mockResolvedValue(new Response(JSON.stringify({id:'v1'}),{status:201}))
+    vi.stubGlobal('fetch',mock)
+    await api.createVariant('token','p1',{size_id:'size1',color_id:'color1'})
+    expect(JSON.parse(mock.mock.calls[0][1].body)).not.toHaveProperty('sku')
+  })
+})
