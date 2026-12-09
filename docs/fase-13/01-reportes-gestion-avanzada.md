@@ -1,9 +1,9 @@
 # Fase 13 — Reportes y gestión avanzada
 
 ## Alcance y trazabilidad
-- RF-07 (reportes): indicadores reales de inventario, existencias, agotados, movimientos por periodo, visualización y exportaciones.
-- RF-08 (gestión): proveedores asociados opcionalmente a entradas; búsqueda, edición, activación/desactivación y paginación.
-- RF-09 (información de gestión): alertas por usuario y registro de acciones administrativas.
+- PDF-RF-09 / RF-17 (reportes): indicadores reales de inventario, existencias, agotados, movimientos por periodo, visualización y exportaciones.
+- RF-16 (gestión de proveedores): proveedores asociados opcionalmente a entradas; búsqueda, edición, activación/desactivación y paginación.
+- PDF-RF-08 / RF-15 y RF-20 (alertas y auditoría): alertas por usuario y registro de acciones administrativas.
 - Backlog: alertas, proveedores, reportes, filtros y auditoría (#29–#32, #34). La documentación Scrum y la validación final corresponden a fases 14 y 15.
 
 ## Roles
