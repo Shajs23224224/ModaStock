@@ -128,3 +128,37 @@ def test_postgresql_concurrent_sales_cannot_create_negative_stock(postgres_engin
         ).all()
         assert final_balance.quantity == 3
         assert len(movements) == 1
+
+
+def test_postgresql_concurrent_idempotent_count_and_stale_guard(postgres_engine):
+    factory = sessionmaker(bind=postgres_engine, expire_on_commit=False)
+    with factory() as setup:
+        role = Role(name="MANAGER")
+        setup.add(role)
+        setup.flush()
+        user = User(role_id=role.id,email="counts@example.com",password_hash="test-only",full_name="Count Test")
+        product = Product(name="Count shirt",model_reference="COUNT-001")
+        size = Size(name="M-COUNT")
+        color = Color(name="Blue-COUNT")
+        setup.add_all([user,product,size,color]);setup.flush()
+        variant = ProductVariant(product_id=product.id,size_id=size.id,color_id=color.id,sku="COUNT-001-M")
+        setup.add(variant);setup.flush()
+        balance=InventoryBalance(variant_id=variant.id,quantity=10)
+        setup.add(balance);setup.commit()
+        variant_id,user_id,balance_id=variant.id,user.id,balance.id
+
+    initial=MovementCreate(variant_id=variant_id,movement_type="ADJUSTMENT",adjustment_direction="DECREASE",quantity=2,expected_stock=10,reason="Physical count")
+    barrier=Barrier(2)
+    def retry(_):
+        with factory() as session:
+            barrier.wait(timeout=10)
+            return register_movement(session,initial,user_id,"physical-count").id
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        first, second=list(pool.map(retry,[1,2]))
+    assert first==second
+    with factory() as session:
+        assert session.get(InventoryBalance,balance_id).quantity==8
+        with pytest.raises(HTTPException) as error:
+            register_movement(session,initial,user_id,"stale-count")
+        assert error.value.status_code==409
+        assert len(session.scalars(select(InventoryMovement).where(InventoryMovement.variant_id==variant_id)).all())==1

@@ -5,14 +5,24 @@ export type VariantInventory = {
   product_id: string
   product_name: string
   model_reference: string
+  size_id: string
+  color_id: string
   size_name: string
   color_name: string
   sku: string
   quantity: number
   minimum_quantity: number
   low_stock: boolean
+  out_of_stock: boolean
   is_active: boolean
 }
+export type MovementType = 'IN'|'OUT'|'ADJUSTMENT'
+export type MovementWrite = {variant_id:string;movement_type:MovementType;quantity:number;reason:string;adjustment_direction?:'INCREASE'|'DECREASE';expected_stock?:number;reference?:string|null}
+export type Movement = {id:string;variant_id:string;user_id:string;movement_type:MovementType;quantity:number;reason:string;adjustment_direction?:'INCREASE'|'DECREASE'|null;stock_before:number;stock_after:number;created_at:string;reference?:string|null}
+export type MovementHistory = Movement & {sku:string;product_id:string;product_name:string;model_reference:string;size_name:string;color_name:string;user_name:string}
+export type StockSummary = {variants:number;units:number;low_stock:number;out_of_stock:number;movements:number}
+export type Reconciliation = {variant_id:string;sku:string;product_name:string;size_name:string;color_name:string;quantity:number|null;ledger_quantity:number;difference:number|null;movement_count:number;consistent:boolean}
+export type CatalogOption = {id:string;name:string}
 export type Product = { id: string; category_id?: string | null; brand_id?: string | null; name: string; model_reference: string; description?: string | null; is_active: boolean; created_at: string }
 export type MasterKind = 'categories' | 'brands' | 'sizes' | 'colors'
 export type Master = {id:string; name:string; description?:string|null; hex_code?:string|null; sort_order:number; is_active:boolean}
@@ -56,7 +66,13 @@ export const api = {
   users: (token:string,query:string) => request<User[]>(`/admin/users?${query}`,{},token),
   saveUser: (token:string,data:UserWrite & {password?:string},id?:string) => request<User>(`/admin/users${id?'/'+id:''}`,{method:id?'PUT':'POST',body:JSON.stringify(data)},token),
   variants: (token: string, q = '') => request<VariantInventory[]>(`/variants?limit=200${q ? `&q=${encodeURIComponent(q)}` : ''}`, {}, token),
-  movements: (token: string, variantId?: string) => request<unknown[]>(`/inventory/movements?limit=100${variantId ? `&variant_id=${encodeURIComponent(variantId)}` : ''}`, {}, token),
+  movements: (token: string, variantId?: string) => request<MovementHistory[]>(`/inventory/movements?limit=100${variantId ? `&variant_id=${encodeURIComponent(variantId)}` : ''}`, {}, token),
+  stock: (token:string, query:string) => request<VariantInventory[]>(`/inventory/stock?${query}`,{},token),
+  history: (token:string, query:string) => request<MovementHistory[]>(`/inventory/movements?${query}`,{},token),
+  inventorySummary: (token:string) => request<StockSummary>('/inventory/summary',{},token),
+  reconciliation: (token:string, query:string) => request<Reconciliation[]>(`/inventory/reconciliation?${query}`,{},token),
+  sizes: (token:string) => request<CatalogOption[]>('/sizes',{},token),
+  colors: (token:string) => request<CatalogOption[]>('/colors',{},token),
   updateMinimumStock: (token: string, variantId: string, minimum_quantity: number) => request(`/variants/${variantId}/minimum-stock`, { method: 'PATCH', body: JSON.stringify({ minimum_quantity }) }, token),
-  createMovement: (token: string, data: { variant_id: string; movement_type: 'IN' | 'OUT'; quantity: number; reason: string }, key: string) => request('/inventory/movements', { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data) }, token),
+  createMovement: (token: string, data: MovementWrite, key: string) => request<Movement>('/inventory/movements', { method: 'POST', headers: { 'Idempotency-Key': key }, body: JSON.stringify(data) }, token),
 }

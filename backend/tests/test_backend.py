@@ -351,10 +351,10 @@ def test_phase11_variant_generation_update_and_history(client, db, users):
     path = f"/api/v1/admin/variants/{v['id']}"
     assert client.put(path, json={**data,"sku":"CAM-M-AZ"}, headers=a).status_code == 200
     movement = {"variant_id": v["id"], "movement_type":"IN","quantity":2,"reason":"Entrada"}
-    assert client.post("/api/v1/inventory/movements",json=movement,headers=a).status_code == 201
+    assert client.post("/api/v1/inventory/movements",json=movement,headers={**a,"Idempotency-Key":"phase11-in"}).status_code == 201
     assert client.put(path,json={**data,"sku":"OTRO"},headers=a).status_code == 409
     assert client.put(path,json={**data,"sku":"CAM-M-AZ","is_active":False},headers=a).status_code == 409
-    assert client.post("/api/v1/inventory/movements",json={**movement,"movement_type":"OUT"},headers=a).status_code == 201
+    assert client.post("/api/v1/inventory/movements",json={**movement,"movement_type":"OUT"},headers={**a,"Idempotency-Key":"phase11-out"}).status_code == 201
     assert client.put(path,json={**data,"sku":"CAM-M-AZ","is_active":False},headers=a).status_code == 200
     assert client.get(f"/api/v1/admin/products/{product['id']}/variants",headers=a).json()[0]["is_active"] is False
     assert len(client.get("/api/v1/inventory/movements",headers=a).json()) == 2
@@ -366,7 +366,7 @@ def test_phase11_inactive_parent_blocks_movements_and_preserves_records(client, 
     product = db.get(Product, variant.product_id)
     payload = {"name": product.name, "model_reference":product.model_reference,"is_active":False}
     assert client.put(f"/api/v1/admin/products/{product.id}", json=payload, headers=a).status_code == 200
-    response = client.post("/api/v1/inventory/movements",json={"variant_id":str(variant.id),"movement_type":"IN","quantity":1,"reason":"Entrada"},headers=a)
+    response = client.post("/api/v1/inventory/movements",json={"variant_id":str(variant.id),"movement_type":"IN","quantity":1,"reason":"Entrada"},headers={**a,"Idempotency-Key":"phase11-archived"})
     assert response.status_code == 409
 
 
@@ -389,3 +389,109 @@ def test_phase11_admin_user_management(client, db, users):
     assert client.post("/api/v1/auth/login",json={"email":payload["email"],"password":payload["password"]}).status_code == 401
     actor = users["admin"]
     assert client.put(f"{path}/{actor.id}",json={"email":actor.email,"full_name":actor.full_name,"role":"STAFF","is_active":True},headers=a).status_code == 409
+
+
+def test_phase12_stock_filters_alerts_and_summary(client, db, users):
+    a = users["admin_headers"]
+    out, _ = create_variant(db, "zero", quantity=0)
+    low, low_balance = create_variant(db, "low", quantity=2)
+    available, _ = create_variant(db, "available", quantity=15)
+    low_balance.minimum_quantity = 3
+    db.commit()
+    path = "/api/v1/inventory/stock"
+    assert client.get(path).status_code == 401
+    response = client.get(path, params={"stock_status": "alert"}, headers=a)
+    assert response.status_code == 200
+    alerts = {i["id"]:i for i in response.json()}
+    assert set(alerts) == {str(out.id), str(low.id)}
+    assert alerts[str(out.id)]["out_of_stock"] and not alerts[str(out.id)]["low_stock"]
+    assert alerts[str(low.id)]["low_stock"] and not alerts[str(low.id)]["out_of_stock"]
+    assert {v["id"] for v in client.get(path, params={"stock_status": "available"}, headers=a).json()} == {str(available.id)}
+    assert client.get(path,params={"size_id":str(low.size_id),"color_id":str(low.color_id)},headers=a).json()[0]["id"]==str(low.id)
+    assert client.get(path,params={"q":available.sku},headers=a).json()[0]["id"]==str(available.id)
+    assert len(client.get(path,params={"limit":1,"offset":1},headers=a).json())==1
+    assert client.get("/api/v1/inventory/summary",headers=a).json() == {
+        "variants":3,"units":17,"low_stock":1,"out_of_stock":1,"movements":0}
+
+
+def test_phase12_history_filters_and_actor_details(client, db, users):
+    from datetime import datetime, timezone, timedelta
+    from app.models import InventoryMovement
+    a, s = users["admin_headers"], users["staff_headers"]
+    v,_=create_variant(db,"history")
+    path="/api/v1/inventory/movements"
+    base={"variant_id":str(v.id),"quantity":5,"reason":"Recepción"}
+    first=client.post(path,json={**base,"movement_type":"IN"},headers={**s,"Idempotency-Key":"hist-first"})
+    assert first.status_code==201,first.text
+    second=client.post(path,json={**base,"movement_type":"OUT","quantity":2},headers={**a,"Idempotency-Key":"hist-second"})
+    assert second.status_code==201,second.text
+    day=datetime(2026,12,1,12,tzinfo=timezone.utc)
+    db.get(InventoryMovement,uuid.UUID(first.json()["id"])).created_at=day
+    db.get(InventoryMovement,uuid.UUID(second.json()["id"])).created_at=day+timedelta(days=2)
+    db.commit()
+    filters={"q":v.sku,"user_q":"Staff","movement_type":"IN","start_at":day.isoformat(),"end_at":(day+timedelta(days=1)).isoformat()}
+    result=client.get(path,params=filters,headers=a)
+    assert result.status_code==200,result.text
+    rows=result.json()
+    assert len(rows)==1 and rows[0]["user_name"]=="Staff Test" and rows[0]["sku"]==v.sku
+    assert rows[0]["stock_before"]==0 and rows[0]["stock_after"]==5
+    assert len(client.get(path,params={"product_id":str(v.product_id),"user_id":str(users["admin"].id)},headers=a).json())==1
+    assert client.get(path,params={"start_at":"2026-12-01T12:00:00"},headers=a).status_code==422
+    assert client.get(path,params={"start_at":"2026-12-03T00:00:00Z","end_at":"2026-12-01T00:00:00Z"},headers=a).status_code==422
+
+
+def test_phase12_adjustments_authorization_stale_count_and_retry(client, db, users):
+    a,s=users["admin_headers"],users["staff_headers"]
+    v,balance=create_variant(db,"count")
+    path="/api/v1/inventory/movements"
+    payload={"variant_id":str(v.id),"movement_type":"IN","quantity":10,"reason":"Inicial"}
+    assert client.post(path,json=payload,headers=a).status_code==422
+    assert client.post(path,json=payload,headers={**a,"Idempotency-Key":"initial"}).status_code==201
+    count={"variant_id":str(v.id),"movement_type":"ADJUSTMENT","adjustment_direction":"DECREASE","quantity":3,"reason":"Conteo físico","expected_stock":10}
+    assert client.post(path,json=count,headers={**s,"Idempotency-Key":"deny-count"}).status_code==403
+    stale=client.post(path,json={**count,"expected_stock":9},headers={**a,"Idempotency-Key":"stale-count"})
+    assert stale.status_code==409
+    first=client.post(path,json=count,headers={**a,"Idempotency-Key":"count-1"})
+    assert first.status_code==201,first.text
+    retry=client.post(path,json=count,headers={**a,"Idempotency-Key":"count-1"})
+    assert retry.status_code==201 and retry.json()["id"]==first.json()["id"]
+    assert client.post(path,json={**count,"expected_stock":7},headers={**a,"Idempotency-Key":"count-1"}).status_code==409
+    db.refresh(balance)
+    assert balance.quantity==7
+    assert len(client.get(path,headers=a).json())==2
+    assert client.post(path,json={**count,"reason":"   "},headers={**a,"Idempotency-Key":"blank"}).status_code==422
+
+
+def test_phase12_reconciliation_is_read_only_and_detects_differences(client, db, users):
+    a,s=users["admin_headers"],users["staff_headers"]
+    v,balance=create_variant(db,"reconciled")
+    broken, broken_balance=create_variant(db,"different",quantity=2)
+    missing, missing_balance=create_variant(db,"missing")
+    db.delete(missing_balance)
+    db.commit()
+    register_movement(db,MovementCreate(variant_id=v.id,movement_type="IN",quantity=8,reason="Inicial"),users["admin"].id,"rec-in")
+    register_movement(db,MovementCreate(variant_id=v.id,movement_type="OUT",quantity=3,reason="Venta"),users["admin"].id,"rec-out")
+    path="/api/v1/inventory/reconciliation"
+    assert client.get(path,headers=s).status_code==403
+    rows={i["variant_id"]:i for i in client.get(path,headers=a).json()}
+    assert rows[str(v.id)]["consistent"] and rows[str(v.id)]["ledger_quantity"]==5
+    assert rows[str(broken.id)]["difference"]==2 and not rows[str(broken.id)]["consistent"]
+    assert rows[str(missing.id)]["quantity"] is None and not rows[str(missing.id)]["consistent"]
+    only=client.get(path,params={"discrepancies_only":True},headers=a).json()
+    assert {r["variant_id"] for r in only}=={str(broken.id),str(missing.id)}
+    db.refresh(broken_balance)
+    assert broken_balance.quantity==2
+    db.refresh(balance)
+    assert balance.quantity==5
+
+
+def test_phase12_invalid_quantity_and_overflow_are_rejected(client,db,users):
+    a=users["admin_headers"]
+    v,balance=create_variant(db,"overflow",quantity=2147483647)
+    data={"variant_id":str(v.id),"movement_type":"IN","quantity":1,"reason":"Entrada"}
+    path="/api/v1/inventory/movements"
+    assert client.post(path,json=data,headers={**a,"Idempotency-Key":"overflow"}).status_code==422
+    assert client.post(path,json={**data,"quantity":True},headers={**a,"Idempotency-Key":"invalid"}).status_code==422
+    assert client.post(path,json={**data,"quantity":1.5},headers={**a,"Idempotency-Key":"decimal"}).status_code==422
+    db.refresh(balance)
+    assert balance.quantity==2147483647

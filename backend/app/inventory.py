@@ -15,6 +15,7 @@ def _same_operation(existing: InventoryMovement, payload: MovementCreate, user_i
         and existing.reason == payload.reason.strip()
         and existing.supplier_id == payload.supplier_id
         and existing.reference == payload.reference
+        and (payload.expected_stock is None or existing.stock_before == payload.expected_stock)
     )
 
 def register_movement(db: Session, payload: MovementCreate, user_id, idempotency_key: str | None = None):
@@ -45,10 +46,14 @@ def register_movement(db: Session, payload: MovementCreate, user_id, idempotency
                 db.rollback()
                 return previous
         before = balance.quantity
+        if payload.expected_stock is not None and before != payload.expected_stock:
+            raise HTTPException(409, "El saldo cambió desde el conteo. Actualiza las existencias y confirma nuevamente.")
         increase = payload.movement_type == "IN" or (payload.movement_type == "ADJUSTMENT" and payload.adjustment_direction == "INCREASE")
         after = before + payload.quantity if increase else before - payload.quantity
         if after < 0:
             raise HTTPException(409, "Existencias insuficientes")
+        if after > 2147483647:
+            raise HTTPException(422, "La cantidad resultante supera el máximo admitido")
         movement = InventoryMovement(
             variant_id=payload.variant_id, user_id=user_id, supplier_id=payload.supplier_id,
             movement_type=payload.movement_type, adjustment_direction=payload.adjustment_direction,
