@@ -19,3 +19,6 @@ La CI crea un respaldo custom, restaura a una base **distinta** y contrasta tabl
 - El workflow se dispara al integrar cambios en main o por ejecución manual.
 - Si la comprobación de versión falla, el frontend puede estar publicado con un backend anterior o no disponible. No asumir que Render recibe actualizaciones automáticas ni modificar sus secretos desde el repositorio.
 - El commit, resultado de cada job y los artefactos de Actions son evidencia técnica; documentar la aceptación real en las actas y mantener el seguimiento de incidencias.
+
+### Publicación verificada el 09/12/2026
+El PR [#56](https://github.com/Shajs23224224/ModaStock/pull/56) se integró en main (commit [783816e](https://github.com/Shajs23224224/ModaStock/commit/783816e93552315a462e580ae6f4d41f2c724c00)). El [workflow de despliegue](https://github.com/Shajs23224224/ModaStock/actions/runs/48344973333) completó build, deploy y verificación pública. El job 148449982271 confirmó: “Pages published and API version 0.15.0 ready.” Esto acredita publicación del frontend, versión compatible de API y conectividad a BD en ese instante (comprobaciones GET), no aprobación de usuarios, respaldo de datos persistentes ni prueba de escritura en producción.

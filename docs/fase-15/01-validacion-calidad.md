@@ -45,3 +45,13 @@ Revisar [protocolo de negocio](../fase-14/07-validacion-actas-guia.md): sesiones
 
 ## Primera ejecución de integración PostgreSQL en GitHub Actions
 Arranque completo y benchmark HTTP aprobados en la primera ejecución del PR #56: p95 de 28,51 ms (inventario), 28,83 ms (notificaciones), 41,41 ms (reporte stock), 45,65 ms (movimientos) y 58,04 ms (dashboard), con 50 consultas y cuatro trabajadores. La instalación del navegador se detuvo por incompatibilidad de Playwright 1.58 con Ubuntu 26.04; se fijó el runner Ubuntu 24.04 para repetir todas las verificaciones. Este resultado no se considera una prueba E2E completada.
+
+## Ejecución final aprobada
+GitHub Actions del PR [#56](https://github.com/Shajs23224224/ModaStock/pull/56), commit 54ab501:
+- [Backend CI](https://github.com/Shajs23224224/ModaStock/actions/runs/48344485812): pruebas SQLite y PostgreSQL aprobadas.
+- [Frontend CI](https://github.com/Shajs23224224/ModaStock/actions/runs/48344485829): Vitest y build aprobados.
+- [Documentation CI](https://github.com/Shajs23224224/ModaStock/actions/runs/48344485923): trazabilidad aprobada.
+- [Container CI](https://github.com/Shajs23224224/ModaStock/actions/runs/48344486043): stack completo, 50 consultas (p95 máximo 64,44 ms), 10 escenarios E2E Chromium de escritorio/móvil, restauración en base separada, upgrade/downgrade y limpieza del entorno efímero aprobados.
+- [Artefacto de métricas y escenarios](https://github.com/Shajs23224224/ModaStock/actions/runs/48344486043/artifacts/16305361687) (sujeto a retención de GitHub).
+
+La evidencia no corresponde a pruebas con inventario real, otros navegadores físicos ni aprobación del negocio.
