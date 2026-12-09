@@ -18,10 +18,11 @@ Administrar productos de moda, variantes por talla y color, existencias y movimi
 - Fase 11: catálogo y administración de usuarios completos a nivel de servicios e interfaz; validación con usuarios pendiente.
 - Fase 12: panel de existencias, movimientos y ajustes, historial filtrado, alertas, conciliación y reintentos idempotentes.
 - Fase 13: dashboard con indicadores reales, reportes y gráficos, exportaciones CSV/PDF, proveedores, notificaciones y auditoría administrativa.
+- Fase 14: [Scrum y documentación académica SENA](docs/fase-14/README.md), backlog y trazabilidad de 35 requisitos, modelos, historias, riesgos y verificación documental. Aceptación con usuarios pendiente.
 
 **Las fases 1–10 constituyen la base del proyecto.** La CI valida backend, frontend, construcción de imágenes y upgrade/downgrade de la migración inicial contra PostgreSQL efímero. Esto no significa que se haya desplegado el sistema ni que se hayan aplicado migraciones a una base de datos persistente.
 
-Consulta la documentación por fase en `docs/fase-1/` a `docs/fase-13/`.
+Consulta la documentación por fase en `docs/fase-1/` a `docs/fase-14/`.
 
 ## Ejecución con Docker
 Consulta `docs/fase-10/01-despliegue-y-operacion.md`. La plantilla Compose requiere copiar `.env.example` a `.env`, configurar secretos, construir imágenes, ejecutar las migraciones de forma explícita y luego iniciar API/frontend. No se ejecutan migraciones automáticamente al arrancar.
