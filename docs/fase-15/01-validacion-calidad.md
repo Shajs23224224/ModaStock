@@ -42,3 +42,6 @@ CI publica los JSON sin credenciales como artefacto modastock-phase15-qa, cuando
 
 ## Pendientes explícitos de aceptación
 Revisar [protocolo de negocio](../fase-14/07-validacion-actas-guia.md): sesiones reales, calidad con volumen representativo, teclado/lectores de pantalla y navegadores acordados, política de backups/retención, logs/monitoreo y restauración de producción. No se inventan actas ni resultados. Las pruebas de auditoría y autorización se limitan a los límites funcionales definidos de la aplicación. Mantener #50 y #51 abiertos hasta cumplir su criterio de cierre.
+
+## Primera ejecución de integración PostgreSQL en GitHub Actions
+Arranque completo y benchmark HTTP aprobados en la primera ejecución del PR #56: p95 de 28,51 ms (inventario), 28,83 ms (notificaciones), 41,41 ms (reporte stock), 45,65 ms (movimientos) y 58,04 ms (dashboard), con 50 consultas y cuatro trabajadores. La instalación del navegador se detuvo por incompatibilidad de Playwright 1.58 con Ubuntu 26.04; se fijó el runner Ubuntu 24.04 para repetir todas las verificaciones. Este resultado no se considera una prueba E2E completada.
