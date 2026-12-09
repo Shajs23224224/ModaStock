@@ -55,7 +55,7 @@ export function InventoryPanel({token,user,initialTab='stock',onChanged}:{token:
   useEffect(()=>{let active=true;Promise.all([api.sizes(token),api.colors(token)]).then(([s,c])=>{if(active){setSizes(s);setColors(c)}}).catch(e=>{if(active)setError(messageOf(e))});return()=>{active=false}},[token])
   useEffect(()=>{let active=true;api.inventorySummary(token).then(s=>{if(active)setSummary(s)}).catch(e=>{if(active)setError(messageOf(e))});return()=>{active=false}},[token,refresh])
   useEffect(()=>{
-    let active=true;setLoading(true);setError('')
+    let active=true;setLoading(true)
     const params=new URLSearchParams({limit:String(PAGE_SIZE),offset:String(page*PAGE_SIZE)})
     if(query.trim())params.set('q',query.trim())
     async function load(){

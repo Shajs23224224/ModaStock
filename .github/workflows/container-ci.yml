@@ -9,6 +9,8 @@ on:
       - ".dockerignore"
       - ".env.example"
       - ".github/workflows/container-ci.yml"
+      - "scripts/e2e_phase15.py"
+      - "scripts/qa_phase15.py"
   push:
     branches:
       - "feature/fase-10-despliegue-documentacion"
@@ -20,17 +22,22 @@ on:
       - ".dockerignore"
       - ".env.example"
       - ".github/workflows/container-ci.yml"
+      - "scripts/e2e_phase15.py"
+      - "scripts/qa_phase15.py"
 
 permissions:
   contents: read
 
 jobs:
   build:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - name: Prepare non-secret validation environment
-        run: cp .env.example .env
+        run: |
+          cp .env.example .env
+          sed -i "s/^POSTGRES_PASSWORD=.*/POSTGRES_PASSWORD=$(openssl rand -hex 24)/" .env
+          sed -i "s/^JWT_SECRET_KEY=.*/JWT_SECRET_KEY=$(openssl rand -hex 32)/" .env
       - name: Validate Compose configuration
         run: docker compose config --quiet
       - name: Build application images
@@ -39,8 +46,46 @@ jobs:
         run: docker compose up -d db
       - name: Validate Alembic upgrade
         run: docker compose run --rm migrate
+      - name: Start and verify complete disposable stack
+        run: |
+          docker compose up -d --wait api frontend
+          docker compose exec -T -e DEMO_ACCOUNT_PASSWORD=qa-only-not-production-2026 api python -m app.seed_demo
+          curl --fail --silent --show-error http://localhost:8080/health/ready
+          curl --fail --silent --show-error http://localhost:8080/health/version
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Integration and read performance benchmark
+        run: python scripts/qa_phase15.py --output /tmp/modastock-qa.json
+      - name: Install Chromium for browser acceptance tests
+        run: |
+          python -m pip install playwright==1.58.0
+          python -m playwright install --with-deps chromium
+      - name: Full-stack browser checks (desktop and mobile)
+        run: python scripts/e2e_phase15.py --output /tmp/modastock-e2e.json
+      - name: Restore disposable database and compare business data
+        run: |
+          docker compose exec -T db sh -c 'pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc' > /tmp/modastock-ci.dump
+          test -s /tmp/modastock-ci.dump
+          docker compose exec -T db sh -c 'createdb -U "$POSTGRES_USER" modastock_restore_ci'
+          docker compose exec -T db sh -c 'pg_restore -U "$POSTGRES_USER" -d modastock_restore_ci --exit-on-error' < /tmp/modastock-ci.dump
+          sql="SELECT (SELECT count(*) FROM products), (SELECT count(*) FROM product_variants), (SELECT count(*) FROM inventory_movements), (SELECT coalesce(sum(quantity),0) FROM inventory_balances), (SELECT count(*) FROM suppliers), (SELECT count(*) FROM stock_alert_reads), (SELECT count(*) FROM users), (SELECT version_num FROM alembic_version);"
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d "$POSTGRES_DB" -At -c "$1"' sh "$sql" > /tmp/source-counts
+          docker compose exec -T db sh -c 'psql -U "$POSTGRES_USER" -d modastock_restore_ci -At -c "$1"' sh "$sql" > /tmp/restored-counts
+          diff -u /tmp/source-counts /tmp/restored-counts
+          echo "Backup and restore verified on ephemeral PostgreSQL"
+          docker compose stop frontend api
       - name: Validate Alembic downgrade
         run: docker compose run --rm migrate alembic downgrade base
+      - name: Store non-sensitive QA results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: modastock-phase15-qa
+          path: |
+            /tmp/modastock-qa.json
+            /tmp/modastock-e2e.json
+          if-no-files-found: ignore
       - name: Stop and remove ephemeral stack
         if: always()
         run: docker compose down -v

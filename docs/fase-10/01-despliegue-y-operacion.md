@@ -10,7 +10,7 @@ Preparar ModaStock para ejecutarse de forma reproducible en contenedores, con Po
 - **api:** FastAPI + Uvicorn, imagen basada en Python 3.12. Ejecuta como usuario no privilegiado y expone internamente el puerto 8000.
 - **frontend:** build de React/Vite con Node 24 y publicación de archivos estáticos mediante Nginx.
 - **proxy:** Nginx sirve la SPA y reenvía `/api/*` y `/health/*` al servicio API dentro de la red privada de Compose.
-- **migrate:** servicio de ejecución puntual para `alembic upgrade head`, habilitado bajo el perfil `tools`. Las migraciones no se ejecutan automáticamente al iniciar la API.
+- **migrate:** servicio de ejecución puntual para `alembic upgrade head`, habilitado bajo el perfil `tools`. La imagen actual de API también ejecuta upgrade head y seed de roles al arrancar. En actualizaciones, ejecutar la migración explícitamente antes de iniciar la API y con respaldo comprobado.
 
 La API utiliza `GET /health/ready` como healthcheck de contenedor; ese endpoint verifica la conectividad a PostgreSQL mediante `SELECT 1`. No certifica que el esquema de negocio esté migrado.
 
@@ -160,7 +160,9 @@ El workflow `Container CI`:
 
 Los workflows de backend y frontend siguen siendo responsables de pruebas unitarias, integración PostgreSQL, TypeScript y build. La construcción de imágenes no sustituye pruebas E2E ni una validación de despliegue en un entorno de staging.
 
-## 11. Limitaciones y estado
+## 11. Limitaciones y estado histórico de la fase 10
+
+Consulta [fase 15](../fase-15/README.md) para las comprobaciones actuales.
 
 - No se ejecutó despliegue real ni se publicaron imágenes.
 - No se aplicaron migraciones a una base persistente.

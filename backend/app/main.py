@@ -19,7 +19,7 @@ from app.schemas import MovementCreate, MovementRead
 settings = get_settings()
 app = FastAPI(
     title=settings.app_name,
-    version="0.3.0",
+    version="0.15.0",
     description="API REST ModaStock",
 )
 
@@ -49,6 +49,12 @@ def readiness(db: Session = Depends(get_db)):
             detail="Base de datos no disponible",
         ) from None
     return {"status": "ready", "service": "modastock-api", "database": "ok"}
+
+
+@app.get("/health/version", tags=["Salud"])
+def version():
+    """Release identification without exposing deployment secrets."""
+    return {"service": "modastock-api", "version": app.version}
 
 
 app.include_router(auth_router, prefix=settings.api_v1_prefix)
