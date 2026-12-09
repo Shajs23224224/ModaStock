@@ -26,3 +26,8 @@ def test_cors_origins_are_normalized():
         "https://app.example.com",
         "http://localhost:5173",
     ]
+
+
+def test_production_rejects_placeholder_jwt_secret():
+    with pytest.raises(ValidationError, match="JWT_SECRET_KEY seguro"):
+        Settings(environment="production", jwt_secret_key="REPLACE_WITH_AT_LEAST_32_RANDOM_CRYPTOGRAPHIC_CHARACTERS")

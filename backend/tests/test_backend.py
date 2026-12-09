@@ -599,3 +599,9 @@ def test_phase13_notification_read_state_is_per_user_and_versioned(client,db,use
     r=client.patch("/api/v1/variants/"+str(v.id)+"/minimum-stock",json={"minimum_quantity":2},headers=a)
     assert r.status_code==200,r.text
     assert page(a)["unread"]==1
+
+
+def test_phase15_version_endpoint(client):
+    response = client.get("/health/version")
+    assert response.status_code == 200
+    assert response.json() == {"service": "modastock-api", "version": "0.15.0"}

@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     def validate_runtime_security(self):
         if len(self.jwt_secret_key) < 32:
             raise ValueError("JWT_SECRET_KEY debe tener al menos 32 caracteres")
-        if self.environment.lower() not in {"development", "test"} and self.jwt_secret_key.startswith("DEV-ONLY-"):
+        if self.environment.lower() not in {"development", "test"} and self.jwt_secret_key.startswith(("DEV-ONLY-", "REPLACE_WITH_")):
             raise ValueError("Debes configurar un JWT_SECRET_KEY seguro fuera de desarrollo")
         return self
 

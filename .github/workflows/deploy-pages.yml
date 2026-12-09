@@ -34,7 +34,7 @@ jobs:
           node-version: 24
 
       - name: Install dependencies
-        run: npm install
+        run: npm ci
 
       - name: Build frontend for GitHub Pages
         run: npm run build
@@ -57,3 +57,28 @@ jobs:
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
+
+  verify:
+    name: Verify public publication and API version
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - name: Verify published frontend and compatible API (read only)
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 4 --max-time 25 https://shajs23224224.github.io/ModaStock/ -o /tmp/modastock-page.html
+          grep -qi "modastock" /tmp/modastock-page.html
+          for attempt in $(seq 1 12); do
+            if curl --fail --silent --show-error --max-time 25 https://modastock.onrender.com/health/version -o /tmp/api-version.json &&
+               python -c 'import json; assert json.load(open("/tmp/api-version.json"))["version"] == "0.15.0"' &&
+               curl --fail --silent --show-error --max-time 25 https://modastock.onrender.com/health/ready -o /tmp/api-ready.json &&
+               python -c 'import json; assert json.load(open("/tmp/api-ready.json"))["status"] == "ready"'; then
+              echo "Pages published and API version 0.15.0 ready."
+              exit 0
+            fi
+            echo "Waiting for matching backend release ($attempt/12)."
+            sleep 10
+          done
+          echo "::error::Pages deployed, but compatible Render backend readiness was not verified."
+          exit 1

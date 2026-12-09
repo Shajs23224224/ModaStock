@@ -22,10 +22,12 @@ Administrar productos de moda, variantes por talla y color, existencias y movimi
 
 **Las fases 1–10 constituyen la base del proyecto.** La CI valida backend, frontend, construcción de imágenes y upgrade/downgrade de la migración inicial contra PostgreSQL efímero. Esto no significa que se haya desplegado el sistema ni que se hayan aplicado migraciones a una base de datos persistente.
 
-Consulta la documentación por fase en `docs/fase-1/` a `docs/fase-14/`.
+Consulta la documentación por fase en `docs/fase-1/` a `docs/fase-15/`.
+
+- Fase 15: [calidad, validación integral y despliegue](docs/fase-15/README.md), release candidata 0.15.0, pruebas HTTP/navegador, restauración de PostgreSQL en CI y comprobaciones públicas de versión tras publicar Pages. La aceptación del negocio y la verificación de infraestructura persistente se registran por separado.
 
 ## Ejecución con Docker
-Consulta `docs/fase-10/01-despliegue-y-operacion.md`. La plantilla Compose requiere copiar `.env.example` a `.env`, configurar secretos, construir imágenes, ejecutar las migraciones de forma explícita y luego iniciar API/frontend. No se ejecutan migraciones automáticamente al arrancar.
+Consulta `docs/fase-10/01-despliegue-y-operacion.md`. La plantilla Compose requiere copiar `.env.example` a `.env`, configurar secretos, construir imágenes, ejecutar las migraciones de forma explícita y luego iniciar API/frontend. El contenedor API ejecuta también una migración idempotente al arrancar; usa el servicio migrate y un respaldo antes de actualizar una base persistente.
 
 ## Tecnologías
 - Frontend: React + TypeScript + Vite + Nginx.

@@ -33,3 +33,6 @@
 @media(max-width:950px){.business-chart-layout{grid-template-columns:1fr}}@media(max-width:760px){.business-stats{grid-template-columns:repeat(2,minmax(0,1fr))}.notification-entry{align-items:flex-start;flex-wrap:wrap}}
 
 .sidebar nav{overflow-y:auto;min-height:0}
+
+/* Keyboard focus and readable in-app guide. */
+:where(button,a,input,select,textarea):focus-visible{outline:3px solid #2563eb;outline-offset:3px}.user-guide{padding-left:24px;line-height:1.7}.user-guide li{margin:8px 0}.auth-card [role=alert]{margin-bottom:8px}
