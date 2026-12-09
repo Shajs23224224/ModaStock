@@ -20,6 +20,8 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: write
     runs-on: ubuntu-latest
     outputs:
       index_sha: ${{ steps.digest.outputs.sha }}
@@ -48,6 +50,21 @@ jobs:
         id: digest
         run: echo "sha=$(sha256sum dist/index.html | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
 
+      # Branch-based Pages also publishes main on documentation-only commits.
+      # Keep its entry point and assets identical to the Actions artifact.
+      - name: Sync the branch publication
+        working-directory: .
+        run: |
+          set -euo pipefail
+          mkdir -p assets
+          cp frontend/dist/index.html index.html
+          rsync -a --delete frontend/dist/assets/ assets/
+          git add -- index.html assets/
+          if ! git diff --cached --quiet; then
+            git -c user.name=github-actions[bot] -c user.email=41898282+github-actions[bot]@users.noreply.github.com commit -m "Sync compiled ModaStock site"
+            git push origin HEAD:main
+          fi
+
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
@@ -60,14 +77,6 @@ jobs:
     runs-on: ubuntu-latest
     needs: build
     steps:
-      - name: Use the Actions artifact as the Pages source
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if [ "$(gh api "repos/$GITHUB_REPOSITORY/pages" --jq .build_type)" = legacy ]; then
-            gh api --method PUT "repos/$GITHUB_REPOSITORY/pages" -f build_type=workflow
-          fi
-
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v4
