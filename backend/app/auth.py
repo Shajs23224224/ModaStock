@@ -41,10 +41,11 @@ def require_roles(*allowed: str):
 
 @router.post("/register", response_model=UserRead, status_code=status.HTTP_201_CREATED)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)):
+    """Crea una cuenta STAFF con inventario personal vacío."""
     role = db.scalar(select(Role).where(Role.name == "STAFF"))
     if role is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "Roles no inicializados; ejecuta el seed de roles")
-    user = User(role_id=role.id, email=str(payload.email).lower(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password))
+    user = User(personal_inventory=True, role_id=role.id, email=str(payload.email).lower(), full_name=payload.full_name.strip(), password_hash=hash_password(payload.password))
     db.add(user)
     try:
         db.commit()

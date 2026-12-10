@@ -27,7 +27,7 @@ El arranque del contenedor ejecuta `app.seed_demo` después de las migraciones y
 - `DEMO_ACCOUNT_NAME`: por defecto `Cuenta de demostración`.
 - `DEMO_ACCOUNT_PASSWORD`: obligatorio, mínimo 12 caracteres; guárdalo como variable secreta y no lo incluyas en el repositorio.
 
-La cuenta demo dispone de un inventario privado con 76 referencias y 809 variantes de 12 categorías. En PostgreSQL se usa un esquema propio por ID de cuenta. En SQLite se usa un archivo de datos independiente. Las credenciales y el rol se verifican en la base principal para cada petición. El registro público sigue asignando STAFF y el inventario habitual.
+La cuenta demo dispone de un inventario privado con 76 referencias y 809 variantes de 12 categorías. En PostgreSQL se usa un esquema propio por ID de cuenta. En SQLite se usa un archivo de datos independiente. Las credenciales y el rol se verifican en la base principal para cada petición. El registro público asigna STAFF y un inventario personal vacío. El personal creado desde Administración pertenece al inventario compartido. La migración también separa las cuentas STAFF anteriores que carecen del evento de creación administrativa. Los productos y movimientos históricos permanecen en el inventario de origen.
 
 La carga se puede repetir sin reponer existencias vendidas ni duplicar entradas. Al actualizar una instalación anterior se conservan los registros históricos compartidos. Las referencias de la nueva colección se insertan exclusivamente en la demo. Sin la variable de contraseña, solo se actualiza una cuenta demo ya aprovisionada e identificada por su marca interna o por su movimiento de apertura original.
 

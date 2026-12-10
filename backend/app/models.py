@@ -9,6 +9,7 @@ class Role(Base):
     name: Mapped[str]=mapped_column(String(50),unique=True)
     description: Mapped[str|None]=mapped_column(Text)
 class User(Base):
+    personal_inventory: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     private_demo: Mapped[bool] = mapped_column(Boolean, default=False, server_default=false())
     __tablename__="users"
     id: Mapped[uuid.UUID]=mapped_column(Uuid,primary_key=True,default=uuid.uuid4)

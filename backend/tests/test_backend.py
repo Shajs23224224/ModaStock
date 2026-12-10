@@ -4,7 +4,7 @@ import pytest
 from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
-from sqlalchemy.orm import sessionmaker
+from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app.db_base import Base
@@ -605,3 +605,31 @@ def test_phase15_version_endpoint(client):
     response = client.get("/health/version")
     assert response.status_code == 200
     assert response.json() == {"service": "modastock-api", "version": "0.15.0"}
+
+
+def test_registered_accounts_start_empty_and_stay_separate(client, db, users):
+    from app.demo_workspace import personal_engine
+    create_variant(db)
+    accounts = []
+    for label in ("primera", "segunda"):
+        credentials = {"email": f"{label}@example.com", "password": "registro-prueba-2026"}
+        response = client.post("/api/v1/auth/register", json={**credentials, "full_name": label})
+        assert response.status_code == 201
+        token = client.post("/api/v1/auth/login", json=credentials).json()["access_token"]
+        headers = {"Authorization": f"Bearer {token}"}
+        account = db.get(User, uuid.UUID(response.json()["id"]))
+        accounts.append((account, headers))
+        assert client.get("/api/v1/products", headers=headers).json() == []
+        summary = client.get("/api/v1/reports/dashboard", headers=headers).json()
+        assert summary["products_total"] == summary["units"] == summary["movements"] == 0
+        assert client.get("/api/v1/notifications", headers=headers).json()["total"] == 0
+
+    first, first_headers = accounts[0]
+    role = db.get(Role, first.role_id)
+    engine = personal_engine(db.get_bind(), first.id, role.id, role.name, first.email, first.full_name)
+    with Session(engine) as private:
+        private.add(Product(name="Producto propio", model_reference="PROPIO"))
+        private.commit()
+    assert len(client.get("/api/v1/products", headers=first_headers).json()) == 1
+    assert client.get("/api/v1/products", headers=accounts[1][1]).json() == []
+    assert db.query(Product).filter_by(model_reference="PROPIO").count() == 0
