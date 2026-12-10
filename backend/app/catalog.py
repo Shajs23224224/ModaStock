@@ -36,7 +36,7 @@ def create_product(payload: ProductCreate, db: Session = Depends(inventory_db), 
     return item
 
 @router.get("/products", response_model=list[ProductRead])
-def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), q: str | None = Query(None, max_length=100), category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
+def list_products(order: Literal["name", "newest"] = "name", limit: int = Query(50, ge=1, le=100), offset: int = Query(0, ge=0), q: str | None = Query(None, max_length=100), category_id: uuid.UUID | None = None, brand_id: uuid.UUID | None = None, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):
     stmt = select(Product).where(Product.is_active.is_(True))
     if q:
         term = f"%{q.strip()}%"
@@ -45,7 +45,8 @@ def list_products(limit: int = Query(50, ge=1, le=100), offset: int = Query(0, g
         stmt = stmt.where(Product.category_id == category_id)
     if brand_id:
         stmt = stmt.where(Product.brand_id == brand_id)
-    return db.scalars(stmt.order_by(Product.name, Product.id).limit(limit).offset(offset)).all()
+    ordering = (Product.created_at.desc(), Product.id.desc()) if order == "newest" else (Product.name, Product.id)
+    return db.scalars(stmt.order_by(*ordering).limit(limit).offset(offset)).all()
 
 @router.get("/products/{product_id}", response_model=ProductRead)
 def get_product(product_id: uuid.UUID, db: Session = Depends(inventory_db), _user: User = Depends(get_current_user)):

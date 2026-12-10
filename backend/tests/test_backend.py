@@ -633,3 +633,20 @@ def test_registered_accounts_start_empty_and_stay_separate(client, db, users):
     assert len(client.get("/api/v1/products", headers=first_headers).json()) == 1
     assert client.get("/api/v1/products", headers=accounts[1][1]).json() == []
     assert db.query(Product).filter_by(model_reference="PROPIO").count() == 0
+
+
+def test_recent_references_search_active_products_across_pages(client, db, users):
+    from datetime import datetime, timedelta, timezone
+    first = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for n in range(8):
+        db.add(Product(name=f"Prenda {7-n}", model_reference=f"SKU-{n}",
+                       created_at=first + timedelta(hours=n), is_active=n != 7))
+    db.commit()
+    def refs(params):
+        response = client.get("/api/v1/products", params=params, headers=users["staff_headers"])
+        assert response.status_code == 200
+        return [r["model_reference"] for r in response.json()]
+    assert refs({"order":"newest","limit":5}) == ["SKU-6","SKU-5","SKU-4","SKU-3","SKU-2"]
+    assert refs({"order":"newest","offset":5}) == ["SKU-1","SKU-0"]
+    assert refs({"order":"newest","q":"SKU-0"}) == ["SKU-0"]
+    assert refs({"order":"newest","q":"SKU-7"}) == []

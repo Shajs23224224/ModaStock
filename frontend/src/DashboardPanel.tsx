@@ -11,6 +11,7 @@ import {
   api,
   type Dashboard,
   type MovementReportRow,
+  type Product,
   type StockReportRow,
   type TrendDay,
 } from './api'
@@ -401,6 +402,86 @@ type Props = {
   onAlerts: () => void
   onMovements: () => void
 }
+const referencePageSize = 5
+
+function RecentReferences({ token, refresh, onProducts }: {
+  token: string
+  refresh: number
+  onProducts: () => void
+}) {
+  const [query, setQuery] = useState('')
+  const [page, setPage] = useState(0)
+  const [result, setResult] = useState<{ key: string; rows: Product[] } | null>(null)
+  const [error, setError] = useState('')
+  const params = new URLSearchParams({
+    q: query.trim(), order: 'newest', offset: String(page * referencePageSize),
+    limit: String(referencePageSize + 1),
+  }).toString()
+  const key = JSON.stringify([token, params])
+
+  useEffect(() => {
+    let active = true
+    let pending = false
+    async function load() {
+      if (pending || !active) return
+      pending = true
+      setError('')
+      try {
+        const rows = await api.catalogProducts(token, params, false)
+        if (active) {
+          if (!rows.length && page > 0) setPage(page - 1)
+          else setResult({ key, rows })
+        }
+      } catch (cause) {
+        if (active) setError(cause instanceof Error ? cause.message : 'No se pudieron cargar las referencias.')
+      } finally {
+        pending = false
+      }
+    }
+    function refreshVisible() {
+      if (document.visibilityState === 'visible') void load()
+    }
+    const debounce = window.setTimeout(load, 150)
+    const timer = window.setInterval(refreshVisible, 30000)
+    window.addEventListener('focus', refreshVisible)
+    document.addEventListener('visibilitychange', refreshVisible)
+    return () => {
+      active = false
+      window.clearTimeout(debounce)
+      window.clearInterval(timer)
+      window.removeEventListener('focus', refreshVisible)
+      document.removeEventListener('visibilitychange', refreshVisible)
+    }
+  }, [token, key, params, page, refresh])
+
+  const rows = result?.key === key ? result.rows : null
+  return (
+    <Panel title="Últimas referencias activas" subtitle="Por fecha de alta, de más reciente a más antigua." action="Ver catálogo" onAction={onProducts}>
+      <label>Buscar entre las referencias activas
+        <input type="search" placeholder="Nombre o referencia" maxLength={100} value={query}
+          onChange={event => { setQuery(event.target.value); setPage(0) }} />
+      </label>
+      {error && <Message error>{error}</Message>}
+      {rows?.length ? (
+        <Table label="Últimas referencias activas" columns={['Producto / referencia', 'Fecha de alta']}>
+          {rows.slice(0, referencePageSize).map(product => {
+            const date = instant(product.created_at)
+            return <tr key={product.id}>
+              <th scope="row"><strong>{product.name}</strong><code>{product.model_reference}</code></th>
+              <td><time dateTime={date.toISOString()}>{dateFormat.format(date)}<br />{timeFormat.format(date)}</time></td>
+            </tr>
+          })}
+        </Table>
+      ) : !error && <Message>{!rows ? 'Cargando referencias…' : query.trim() ? 'Sin coincidencias entre los productos activos.' : 'Aún no hay productos activos.'}</Message>}
+      {(page > 0 || (rows && rows.length > referencePageSize)) && <div className="admin-pager">
+        <button className="btn outline" disabled={page === 0} onClick={() => setPage(page - 1)}>Anterior</button>
+        <span>Página {page + 1}</span>
+        <button className="btn outline" disabled={!rows || rows.length <= referencePageSize} onClick={() => setPage(page + 1)}>Siguiente</button>
+      </div>}
+    </Panel>
+  )
+}
+
 export function DashboardPanel({
   token,
   onProducts,
@@ -526,35 +607,7 @@ export function DashboardPanel({
                 <Message>Sin existencias por categoría.</Message>
               )}
             </Panel>
-            <Panel
-              title="Últimas referencias activas"
-              subtitle="Los cinco productos activos incorporados más recientemente."
-              action="Ver catálogo"
-              onAction={onProducts}
-            >
-              {data.recent_products.length ? (
-                <Table
-                  label="Últimas referencias activas"
-                  columns={['Producto / referencia', 'Fecha de alta']}
-                >
-                  {data.recent_products.map((p) => (
-                    <tr key={p.id}>
-                      <th scope="row">
-                        <strong>{p.name}</strong>
-                        <code>{p.model_reference}</code>
-                      </th>
-                      <td>
-                        <time dateTime={p.created_at}>
-                          {dateFormat.format(instant(p.created_at))}
-                        </time>
-                      </td>
-                    </tr>
-                  ))}
-                </Table>
-              ) : (
-                <Message>Aún no hay productos activos.</Message>
-              )}
-            </Panel>
+            <RecentReferences token={token} refresh={refresh} onProducts={onProducts} />
           </div>
         </>
       )}
